@@ -326,8 +326,20 @@ export function GetPhysickEligibleItems() {
   return window['go']['main']['App']['GetPhysickEligibleItems']();
 }
 
+export function GetPlayerColour(arg1) {
+  return window['go']['main']['App']['GetPlayerColour'](arg1);
+}
+
+export function GetPlayerColourPalette(arg1) {
+  return window['go']['main']['App']['GetPlayerColourPalette'](arg1);
+}
+
 export function GetPouchEligibleItems() {
   return window['go']['main']['App']['GetPouchEligibleItems']();
+}
+
+export function GetQualityOfLife() {
+  return window['go']['main']['App']['GetQualityOfLife']();
 }
 
 export function GetQuestNPCs() {
@@ -676,6 +688,14 @@ export function SetNetworkParams(arg1) {
 
 export function SetOwnedWeaponLevels(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetOwnedWeaponLevels'](arg1, arg2, arg3);
+}
+
+export function SetPlayerColour(arg1, arg2) {
+  return window['go']['main']['App']['SetPlayerColour'](arg1, arg2);
+}
+
+export function SetQualityOfLife(arg1) {
+  return window['go']['main']['App']['SetQualityOfLife'](arg1);
 }
 
 export function SetQuestStep(arg1, arg2, arg3) {

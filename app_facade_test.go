@@ -7,7 +7,7 @@ import (
 
 func TestAppFacadePreservesWailsMethodSet(t *testing.T) {
 	appType := reflect.TypeOf(NewApp())
-	const expectedMethods = 187
+	const expectedMethods = 192
 	if appType.NumMethod() != expectedMethods {
 		t.Fatalf("App exported method count = %d, want %d", appType.NumMethod(), expectedMethods)
 	}
@@ -26,6 +26,11 @@ func TestAppFacadePreservesWailsMethodSet(t *testing.T) {
 		"GetSummonColourPalette",
 		"GetSummonColour",
 		"SetSummonColour",
+		"GetPlayerColourPalette",
+		"GetPlayerColour",
+		"SetPlayerColour",
+		"GetQualityOfLife",
+		"SetQualityOfLife",
 	}
 	for _, methodName := range criticalMethods {
 		if _, ok := appType.MethodByName(methodName); !ok {
