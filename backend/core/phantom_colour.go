@@ -81,8 +81,8 @@ func PatchSummonColour(ud11 []byte, id string) ([]byte, error) {
 	if [summonColourSize]byte(reg.bnd4[reg.colourOff:]) == rgb {
 		return slices.Clone(ud11), nil
 	}
-	// compressDCX writes DFLT without the zlib Adler-32 trailer, and it is not
-	// proven that the console accepts such a stream.
+	// A DFLT change needs a full recompression, and it is not proven that the
+	// console accepts that.
 	if reg.dcxFormat == dcxFormatDFLT {
 		return nil, fmt.Errorf("this older regulation compression (%s) is not supported for the summon colour", dcxFormatDFLT)
 	}

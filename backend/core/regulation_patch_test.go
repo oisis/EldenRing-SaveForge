@@ -2,8 +2,11 @@ package core
 
 import (
 	"bytes"
+	"compress/flate"
+	"compress/zlib"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -191,5 +194,110 @@ func TestWalkZSTDBlocks(t *testing.T) {
 	}
 	if _, err := walkZSTDBlocks(dcx[76:len(dcx)-40], math.MaxInt); err == nil {
 		t.Error("a truncated frame must be rejected")
+	}
+}
+
+// readStrictZlib decodes the DFLT stream of dcx with a reader that requires the
+// Adler-32 trailer and leaves nothing of the declared compressed size unread.
+func readStrictZlib(dcx []byte) ([]byte, error) {
+	size := int(binary.BigEndian.Uint32(dcx[32:36]))
+	if size > len(dcx)-76 {
+		return nil, fmt.Errorf("compressed size %d exceeds the data", size)
+	}
+	stream := bytes.NewReader(dcx[76 : 76+size])
+	reader, err := zlib.NewReader(stream)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(reader)
+	if err == nil && stream.Len() != 0 {
+		err = fmt.Errorf("%d bytes left after the zlib stream", stream.Len())
+	}
+	return data, err
+}
+
+func TestCompressDCXWritesTheGamesDFLT(t *testing.T) {
+	// Bytes 40-67 of the DCX header in the game's own regulation.
+	gameHeader := []byte{
+		'D', 'F', 'L', 'T', 0, 0, 0, 0x20, 9, 0, 0, 0, 0, 0,
+		0, 0, 0x0F, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0,
+	}
+	for name, data := range map[string][]byte{
+		"data":  bytes.Repeat([]byte("regulation"), 20_000),
+		"empty": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dcx, err := compressDCX(data, dcxFormatDFLT)
+			if err != nil {
+				t.Fatalf("compressDCX: %v", err)
+			}
+			if got, err := readStrictZlib(dcx); err != nil || !bytes.Equal(got, data) {
+				t.Errorf("strict zlib read = %d bytes, %v, want %d", len(got), err, len(data))
+			}
+			if !bytes.Equal(dcx[76:78], []byte{0x78, 0xDA}) {
+				t.Errorf("stream starts with % x, want 78 da", dcx[76:78])
+			}
+			if !bytes.Equal(dcx[40:68], gameHeader) {
+				t.Errorf("header 40-67 = % x", dcx[40:68])
+			}
+		})
+	}
+}
+
+// Released versions wrote DFLT without the Adler-32 trailer and with the window
+// bits at byte 52. Such saves must still open and be rewritten correctly.
+func TestNetworkParamsRepairOldDFLT(t *testing.T) {
+	param := make([]byte, 0x400)
+	param[0x2D] = 0x04
+	binary.LittleEndian.PutUint64(param[0x48:], 0x60)
+	bnd4 := syntheticBND4(0x30000,
+		map[string][]byte{networkParamName: param},
+		map[string]int{networkParamName: 0x10100})
+
+	stream := bytes.NewBuffer([]byte{0x78, 0x9C})
+	writer, err := flate.NewWriter(stream, flate.DefaultCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(bnd4); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dcx, err := compressDCX(nil, dcxFormatDFLT)
+	if err != nil {
+		t.Fatalf("compressDCX: %v", err)
+	}
+	dcx = append(dcx[:76], stream.Bytes()...)
+	binary.BigEndian.PutUint32(dcx[28:], uint32(len(bnd4)))
+	binary.BigEndian.PutUint32(dcx[32:], uint32(stream.Len()))
+	dcx[52], dcx[56] = 0x0F, 0
+	if _, err := readStrictZlib(dcx); err == nil {
+		t.Fatal("fixture: the old stream must lack its trailer")
+	}
+
+	ud11 := syntheticPS4UserData11(t, dcx)
+	if _, err := ReadNetworkParams(ud11); err != nil {
+		t.Fatalf("ReadNetworkParams on the old form: %v", err)
+	}
+	want := NetworkParamAggressiveReds()
+	patched, err := PatchNetworkParams(ud11, want)
+	if err != nil {
+		t.Fatalf("PatchNetworkParams: %v", err)
+	}
+	if got, err := ReadNetworkParams(patched); err != nil || *got != want {
+		t.Fatalf("read back = %+v, %v", got, err)
+	}
+	blob, _, _, err := extractRegulation(patched)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := readStrictZlib(blob)
+	if err != nil {
+		t.Fatalf("strict zlib read: %v", err)
+	}
+	if len(decoded) != len(bnd4) {
+		t.Fatalf("regulation length = %d, want %d", len(decoded), len(bnd4))
 	}
 }

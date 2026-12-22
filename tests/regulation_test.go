@@ -2,10 +2,12 @@ package tests
 
 import (
 	"bytes"
+	"compress/zlib"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
 	"encoding/binary"
+	"io"
 	"math"
 	"os"
 	"strings"
@@ -622,11 +624,51 @@ func TestPatchSummonColour_PS4_RealSave(t *testing.T) {
 	}
 }
 
+func TestPatchNetworkParams_PS4_DFLT_RealSave(t *testing.T) {
+	save := loadPS4Save(t)
+	if len(save.UserData11) == 0 {
+		t.Skip("PS4 save has no UserData11")
+	}
+	original := decryptPS4Regulation(t, save.UserData11)
+	if format := string(original[40:44]); format != "DFLT" {
+		t.Skipf("needs a DFLT regulation, this one is %s", format)
+	}
+
+	want := core.NetworkParamAggressiveReds()
+	patched, err := core.PatchNetworkParams(save.UserData11, want)
+	if err != nil {
+		t.Fatalf("PatchNetworkParams: %v", err)
+	}
+	if got, err := core.ReadNetworkParams(patched); err != nil || *got != want {
+		t.Fatalf("read back = %+v, %v", got, err)
+	}
+
+	dcx := decryptPS4Regulation(t, patched)
+	for _, r := range [][2]int{{0, 28}, {36, 76}} {
+		if !bytes.Equal(dcx[r[0]:r[1]], original[r[0]:r[1]]) {
+			t.Errorf("header %d-%d = % x, want % x", r[0], r[1]-1, dcx[r[0]:r[1]], original[r[0]:r[1]])
+		}
+	}
+	size := int(binary.BigEndian.Uint32(dcx[32:36]))
+	stream := bytes.NewReader(dcx[76 : 76+size])
+	reader, err := zlib.NewReader(stream)
+	if err != nil {
+		t.Fatalf("zlib header: %v", err)
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("strict zlib read: %v", err)
+	}
+	if stream.Len() != 0 || len(data) != int(binary.BigEndian.Uint32(dcx[28:32])) {
+		t.Fatalf("%d bytes left, %d decoded", stream.Len(), len(data))
+	}
+}
+
 // --- helpers ---
 
-// unpackPS4Regulation reads the compression of a PS4 regulation independently of
-// the code under test, and decompresses ZSTD data (nil for DFLT).
-func unpackPS4Regulation(t *testing.T, ud11 []byte) (string, []byte) {
+// decryptPS4Regulation decrypts the DCX of a PS4 regulation independently of the
+// code under test.
+func decryptPS4Regulation(t *testing.T, ud11 []byte) []byte {
 	t.Helper()
 	block, err := aes.NewCipher([]byte{
 		0x99, 0xBF, 0xFC, 0x36, 0x6A, 0x6B, 0xC8, 0xC6,
@@ -640,6 +682,14 @@ func unpackPS4Regulation(t *testing.T, ud11 []byte) (string, []byte) {
 	// 16-byte header, 16-byte IV, ciphertext.
 	plain := make([]byte, len(ud11)-0x20)
 	cipher.NewCBCDecrypter(block, ud11[0x10:0x20]).CryptBlocks(plain, ud11[0x20:])
+	return plain
+}
+
+// unpackPS4Regulation reads the compression of a PS4 regulation independently of
+// the code under test, and decompresses ZSTD data (nil for DFLT).
+func unpackPS4Regulation(t *testing.T, ud11 []byte) (string, []byte) {
+	t.Helper()
+	plain := decryptPS4Regulation(t, ud11)
 	format := string(plain[40:44])
 	switch format {
 	case "DFLT":
