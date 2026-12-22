@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### feat(regulation): choose the colour of summoned cooperators
+
+Advanced has a new Summon Colour tab for PS4 / PS5 saves. It offers orange (the
+game's default), green, grey, turquoise, pink and yellow. Invaders stay red and
+Hunters stay blue. The colours have not been checked on a console yet.
+
+### fix(regulation): write older PS4 regulations the way the game does
+
+Editing network parameters in a PS4 save with an older regulation wrote a cut-off
+compressed stream and a wrong header. Both now match what the game writes.
+
 ## [1.9.0] - 2026-12-22
 
 ### feat(templates): share a whole character or any part of it

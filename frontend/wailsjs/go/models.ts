@@ -1712,6 +1712,24 @@ export namespace core {
 	        this.sellQuantity = source["sellQuantity"];
 	    }
 	}
+	export class SummonColour {
+	    id: string;
+	    label: string;
+	    edge: number[];
+	    front: number[];
+
+	    static createFrom(source: any = {}) {
+	        return new SummonColour(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.edge = source["edge"];
+	        this.front = source["front"];
+	    }
+	}
 	export class TransferSkip {
 	    handle: number;
 	    reason: string;

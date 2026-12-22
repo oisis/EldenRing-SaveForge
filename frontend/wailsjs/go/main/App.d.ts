@@ -196,6 +196,10 @@ export function GetSteamIDString():Promise<string>;
 
 export function GetStorageOrder(arg1:number,arg2:string):Promise<Array<application.InventoryOrderItem>>;
 
+export function GetSummonColour():Promise<string>;
+
+export function GetSummonColourPalette():Promise<Array<core.SummonColour>>;
+
 export function GetSummoningPools(arg1:number):Promise<Array<db.SummoningPoolEntry>>;
 
 export function GetUndoDepth(arg1:number):Promise<number>;
@@ -351,6 +355,8 @@ export function SetSlotActivity(arg1:number,arg2:boolean):Promise<void>;
 export function SetSpectralSteedAttire(arg1:number,arg2:number):Promise<void>;
 
 export function SetSteamIDFromString(arg1:string):Promise<void>;
+
+export function SetSummonColour(arg1:string):Promise<void>;
 
 export function SetSummoningPoolActivated(arg1:number,arg2:number,arg3:boolean):Promise<void>;
 

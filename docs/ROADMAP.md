@@ -83,6 +83,10 @@
 - PC saves with wrong checksums load with a warning, truncated ones are refused → spec/01
 - Templates can hold a whole character, the inventory, the storage or the equipped build → spec/56
 
+### Summon Colour — tint of summoned cooperators (PS4 / PS5)
+- **Advanced → Summon Colour**: six colours, written to `PhantomParam` row 61 with `core.PatchSummonColour`; only six bytes change, and network presets are kept → spec/57
+- ⚠️ Colours still need a check on a console
+
 ### Sort Order — per-tile Weapon Edit Modal
 - **Weapon edit icon on weapon tiles** — red top-left icon in Sort Order → Weapons grid for Inventory and Storage; opens a per-weapon modal without leaving the tab
 - **Upgrade level edit** — new `App.ApplyWeaponUpgradeLevel` endpoint over `core.PatchWeaponItemID`; validates base weapon, infusion offset, and `MaxUpgrade`
