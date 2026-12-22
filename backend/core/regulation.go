@@ -548,10 +548,20 @@ func PatchNetworkParams(ud11 []byte, patch NetworkParamValues) ([]byte, error) {
 	binary.LittleEndian.PutUint32(d[offsetVisitorTimeOutTime:], math.Float32bits(patch.VisitorTimeOutTime))
 	binary.LittleEndian.PutUint32(d[offsetVisitorDownloadSpan:], math.Float32bits(patch.VisitorDownloadSpan))
 
+	firstBND4 := paramOffset + rowDataOffset + offsetSummonTimeoutTime
+	lastBND4 := paramOffset + rowDataOffset + offsetVisitorDownloadSpan + 3
+	return repackRegulation(ud11, regBlob, bnd4Data, iv, dcxFormat, firstBND4, lastBND4)
+}
+
+// repackRegulation puts a modified BND4 archive back into a copy of UserData11.
+// regBlob, iv and dcxFormat come from extractRegulation on the same ud11;
+// firstBND4 and lastBND4 are the first and last changed BND4 offsets.
+func repackRegulation(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string, firstBND4, lastBND4 int) ([]byte, error) {
 	regStart := ud11RegulationOffset(ud11)
 	originalCiphertextLen := len(ud11) - regStart - 16
 
 	var newRegBlob []byte
+	var err error
 	// PS4 saves have no MD5 prefix (regStart == ud11UnkSize), so any recompression of the
 	// ZSTD frame produces different ciphertext that PS4 rejects. Use the rawblock approach:
 	// replace only the ZSTD block(s) containing the patched fields with Raw blocks,
@@ -560,8 +570,6 @@ func PatchNetworkParams(ud11 []byte, patch NetworkParamValues) ([]byte, error) {
 	// PC saves carry a 16-byte MD5 prefix covering the entire regulation blob; we
 	// recalculate the MD5 below, so any valid recompression is accepted on PC.
 	if dcxFormat == dcxFormatZSTD && regStart == ud11UnkSize {
-		firstBND4 := paramOffset + rowDataOffset + offsetSummonTimeoutTime
-		lastBND4 := paramOffset + rowDataOffset + offsetVisitorDownloadSpan + 3
 		newRegBlob, err = patchZSTDStreamRawBlock(regBlob, bnd4Data, firstBND4, lastBND4)
 		if err != nil {
 			return nil, fmt.Errorf("rawblock patch: %w", err)
