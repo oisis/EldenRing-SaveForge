@@ -38,7 +38,7 @@ Controls visibility, refresh rate, and retrieval of summon signs (white/gold/red
 | `basicExclusiveRange` | f32 | 0x2C | 2.0 | Min horizontal distance between rendered signs [m] |
 | `basicExclusiveHeight` | f32 | 0x30 | 2.2 | Min vertical distance between rendered signs [m] |
 | `previewChrWaitingTime` | f32 | 0x34 | 0.5 | Delay before sign preview character model renders |
-| `signVisibleRange` | f32 | 0x38 | 30.0 | Max render distance for signs [m] |
+| `signVisibleRange` | f32 | 0x38 | 20.0 | Max render distance for signs [m] |
 | `singGetMax` | u32 | 0x60 | 32 | Hard cap on total retrievable signs |
 | `signDownloadSpan` | f32 | 0x64 | 30.0 | Sign list download interval |
 | `signUpdateSpan` | f32 | 0x68 | 60.0 | Sign data upload interval to server |
@@ -120,13 +120,13 @@ Controls Blue Cipher Ring auto-summoning and Hunter system.
 
 | Field | Type | Offset | Vanilla | Description |
 |---|---|---|---|---|
-| `summonMessageInterval` | f32 | 0x1F8 | 10.0 | "Searching for match..." message interval [s] |
-| `hostRegisterUpdateTime` | f32 | 0x1FC | 60.0 | Host periodic status update to server |
-| `hostTimeOutTime` | f32 | 0x200 | 30.0 | How long host waits for guest to join before timeout |
-| `guestUpdateTime` | f32 | 0x204 | 30.0 | Guest authentication wait timeout |
-| `guestPlayerNoTimeOutTime` | f32 | 0x208 | 55.0 | Guest PlayNo sync timeout |
-| `hostPlayerNoTimeOutTime` | f32 | 0x20C | 45.0 | Host PlayNo sync timeout |
-| `requestSearchQuickMatchLimit` | u32 | 0x210 | 5 | Max results per quick match search |
+| `summonMessageInterval` | f32 | 0x210 | 10.0 | "Searching for match..." message interval [s] |
+| `hostRegisterUpdateTime` | f32 | 0x214 | 60.0 | Host periodic status update to server |
+| `hostTimeOutTime` | f32 | 0x218 | 30.0 | How long host waits for guest to join before timeout |
+| `guestUpdateTime` | f32 | 0x21C | 30.0 | Guest authentication wait timeout |
+| `guestPlayerNoTimeOutTime` | f32 | 0x220 | 55.0 | Guest PlayNo sync timeout |
+| `hostPlayerNoTimeOutTime` | f32 | 0x224 | 45.0 | Host PlayNo sync timeout |
+| `requestSearchQuickMatchLimit` | u32 | 0x228 | 5 | Max results per quick match search |
 
 ### Group 6: Visitor System (VISITOR)
 
