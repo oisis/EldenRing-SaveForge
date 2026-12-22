@@ -432,7 +432,8 @@ func parseParamTable(bnd4 []byte, fileName, wantType string, wantRowSize int) (*
 	}
 
 	rowCount := int(binary.LittleEndian.Uint16(p[paramOffRowCount:]))
-	if rowCount < 2 || paramRowEntryOff+rowCount*paramRowEntrySize > len(p) {
+	indexEnd := paramRowEntryOff + rowCount*paramRowEntrySize
+	if rowCount < 2 || indexEnd > len(p) {
 		return nil, errUnsupportedShopRegulation
 	}
 
@@ -447,7 +448,9 @@ func parseParamTable(bnd4 []byte, fileName, wantType string, wantRowSize int) (*
 		e := paramRowEntryOff + i*paramRowEntrySize
 		id := int32(binary.LittleEndian.Uint32(p[e:]))
 		off := int(binary.LittleEndian.Uint64(p[e+8 : e+16]))
-		if off < 0 || off+wantRowSize > len(p) {
+		// A row must not overlap the header or row index. Subtracting from len(p)
+		// keeps a huge offset from overflowing the upper bound.
+		if off < indexEnd || off > len(p)-wantRowSize {
 			return nil, errUnsupportedShopRegulation
 		}
 		// Rows are stored back to back; a differing stride means a different

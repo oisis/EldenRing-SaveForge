@@ -64,7 +64,8 @@ func ReadSummonColour(ud11 []byte) (string, error) {
 }
 
 // PatchSummonColour returns a new UserData11 with the palette colour id. It never
-// mutates its input.
+// mutates its input. A save that already holds the colour is returned unchanged.
+// Any other change to a DFLT-compressed regulation is refused.
 func PatchSummonColour(ud11 []byte, id string) ([]byte, error) {
 	i := slices.IndexFunc(summonColours, func(c SummonColour) bool { return c.ID == id })
 	if i < 0 {
@@ -77,6 +78,14 @@ func PatchSummonColour(ud11 []byte, id string) ([]byte, error) {
 	}
 
 	rgb := summonColours[i].rowBytes()
+	if [summonColourSize]byte(reg.bnd4[reg.colourOff:]) == rgb {
+		return slices.Clone(ud11), nil
+	}
+	// compressDCX writes DFLT without the zlib Adler-32 trailer, and it is not
+	// proven that the console accepts such a stream.
+	if reg.dcxFormat == dcxFormatDFLT {
+		return nil, fmt.Errorf("this older regulation compression (%s) is not supported for the summon colour", dcxFormatDFLT)
+	}
 	copy(reg.bnd4[reg.colourOff:], rgb[:])
 
 	return repackRegulation(ud11, reg.blob, reg.bnd4, reg.iv, reg.dcxFormat,

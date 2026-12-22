@@ -2,10 +2,16 @@ package core
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"hash/adler32"
+	"math"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // documentedColours mirrors the palette table in docs/tickets.md.
@@ -249,5 +255,238 @@ func TestSummonColourPalette(t *testing.T) {
 	const want = `{"id":"orange","label":"Orange (default)","edge":[200,120,80],"front":[0,65,95]}`
 	if err != nil || string(got) != want {
 		t.Fatalf("JSON = %s, %v", got, err)
+	}
+}
+
+// phantomIndexEnd is where the header and row index of the 11-row param end.
+const phantomIndexEnd = 0x40 + 11*24
+
+func setPhantomRowOffsets(bnd4 []byte, first uint64) {
+	for i := range 11 {
+		binary.LittleEndian.PutUint64(bnd4[synthPhantomOff+0x40+i*24+8:], first+uint64(i*56))
+	}
+}
+
+// phantomRowsFrom moves the rows to start at first, which must not lie past
+// their original place, and keeps the type name behind them.
+func phantomRowsFrom(first int) []byte {
+	bnd4, _ := goodPhantom.bnd4()
+	param := bnd4[synthPhantomOff:]
+	const rowsLen, oldFirst = 11 * 56, phantomIndexEnd + 0x40
+	copy(param[first:], param[oldFirst:oldFirst+rowsLen])
+	typeOff := first + rowsLen
+	clear(param[typeOff : oldFirst+rowsLen])
+	copy(param[typeOff:], "PHANTOM_PARAM_ST")
+	binary.LittleEndian.PutUint64(param[paramOffParamTypeOff:], uint64(typeOff))
+	setPhantomRowOffsets(bnd4, uint64(first))
+	return bnd4
+}
+
+func TestSummonColourRejectsRowsOutsideTheDataArea(t *testing.T) {
+	withOffsets := func(first uint64) []byte {
+		bnd4, _ := goodPhantom.bnd4()
+		setPhantomRowOffsets(bnd4, first)
+		return bnd4
+	}
+	for _, tc := range []struct {
+		name string
+		bnd4 []byte
+	}{
+		{"offset near MaxInt64", withOffsets(math.MaxInt64 - 10)},
+		{"rows over the header", withOffsets(0)},
+		{"one byte inside the row index", phantomRowsFrom(phantomIndexEnd - 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ud11 := summonUserData11(t, tc.bnd4)
+			original := bytes.Clone(ud11)
+			const want = "unexpected type or layout"
+			if id, err := ReadSummonColour(ud11); id != "" || err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("read = %q, %v", id, err)
+			}
+			if patched, err := PatchSummonColour(ud11, "green"); patched != nil || err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("patch = %d bytes, %v", len(patched), err)
+			}
+			if !bytes.Equal(ud11, original) {
+				t.Error("input was modified")
+			}
+		})
+	}
+}
+
+func TestSummonColourAcceptsRowsRightAfterTheRowIndex(t *testing.T) {
+	bnd4 := phantomRowsFrom(phantomIndexEnd)
+	ud11 := summonUserData11(t, bnd4)
+	assertColour(t, ud11, "orange")
+
+	want := bytes.Clone(bnd4)
+	copy(want[synthPhantomOff+phantomIndexEnd+56+0x14:], []byte{80, 210, 90, 78, 0, 72})
+	assertRegulation(t, patchColour(t, ud11, "green"), want)
+}
+
+// flushedDCX compresses bnd4 with one block per 64 KiB, as the game's files are
+// built. The frame has no checksum, so single blocks can be replaced.
+func flushedDCX(t *testing.T, bnd4 []byte) []byte {
+	t.Helper()
+	var stream bytes.Buffer
+	enc, err := zstd.NewWriter(&stream, zstd.WithEncoderCRC(false), zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		t.Fatalf("zstd.NewWriter: %v", err)
+	}
+	for chunk := range slices.Chunk(bnd4, zstdDecompBlockSize) {
+		if _, err := enc.Write(chunk); err != nil {
+			t.Fatalf("zstd write: %v", err)
+		}
+		if err := enc.Flush(); err != nil {
+			t.Fatalf("zstd flush: %v", err)
+		}
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatalf("zstd close: %v", err)
+	}
+	dcx, err := compressDCX(nil, dcxFormatZSTD)
+	if err != nil {
+		t.Fatalf("compressDCX: %v", err)
+	}
+	dcx = append(dcx[:76], stream.Bytes()...)
+	binary.BigEndian.PutUint32(dcx[28:], uint32(len(bnd4)))
+	binary.BigEndian.PutUint32(dcx[32:], uint32(stream.Len()))
+	return dcx
+}
+
+// assertCompressedAt fails unless compressed blocks hold both ends of the colour.
+func assertCompressedAt(t *testing.T, dcx []byte, colourAt int) {
+	t.Helper()
+	blocks, err := walkZSTDBlocks(dcx[76:], math.MaxInt)
+	if err != nil {
+		t.Fatalf("walkZSTDBlocks: %v", err)
+	}
+	for _, off := range []int{colourAt, colourAt + 5} {
+		i := slices.IndexFunc(blocks, func(b zstdBlock) bool { return off >= b.outStart && off < b.outEnd })
+		if i < 0 || blocks[i].btype != 2 {
+			t.Fatalf("fixture: offset %#x is not in a compressed block", off)
+		}
+	}
+}
+
+func TestPatchSummonColourStoredColourKeepsTheBytes(t *testing.T) {
+	bnd4, colourAt := goodPhantom.bnd4()
+	dcx := flushedDCX(t, bnd4)
+	assertCompressedAt(t, dcx, colourAt)
+	ud11 := syntheticPS4UserData11(t, dcx)
+
+	// The fixture is only useful if repacking the same data changes the bytes.
+	blob, iv, format, err := extractRegulation(ud11)
+	if err != nil {
+		t.Fatalf("extractRegulation: %v", err)
+	}
+	repacked, err := repackRegulation(ud11, blob, bnd4, iv, format, colourAt, colourAt+5)
+	if err != nil || bytes.Equal(repacked, ud11) {
+		t.Fatalf("fixture: repack must change the bytes, err = %v", err)
+	}
+
+	assertStoredColourKept(t, ud11, "orange")
+}
+
+// assertStoredColourKept patches the colour ud11 already holds and expects equal
+// bytes in a separate buffer.
+func assertStoredColourKept(t *testing.T, ud11 []byte, id string) {
+	t.Helper()
+	original := bytes.Clone(ud11)
+	patched := patchColour(t, ud11, id)
+	if !bytes.Equal(patched, original) {
+		t.Fatal("patching the stored colour changed the bytes")
+	}
+	for i := range patched {
+		patched[i] ^= 0xFF
+	}
+	if !bytes.Equal(ud11, original) {
+		t.Fatal("the result shares memory with the input")
+	}
+}
+
+func TestSummonColourDFLT(t *testing.T) {
+	bnd4, _ := goodPhantom.bnd4()
+	dcx, err := compressDCX(bnd4, dcxFormatDFLT)
+	if err != nil {
+		t.Fatalf("compressDCX: %v", err)
+	}
+	// A complete zlib stream ends in an Adler-32, which compressDCX leaves out:
+	// with it, any recompression is visible in the bytes.
+	dcx = binary.BigEndian.AppendUint32(dcx, adler32.Checksum(bnd4))
+	binary.BigEndian.PutUint32(dcx[32:], uint32(len(dcx)-76))
+	ud11 := syntheticPS4UserData11(t, dcx)
+
+	assertColour(t, ud11, "orange")
+
+	original := bytes.Clone(ud11)
+	for _, c := range documentedColours[1:] {
+		patched, err := PatchSummonColour(ud11, c.ID)
+		if patched != nil || err == nil || !strings.Contains(err.Error(), "(DFLT) is not supported") {
+			t.Errorf("patch %q = %d bytes, %v", c.ID, len(patched), err)
+		}
+	}
+	if !bytes.Equal(ud11, original) {
+		t.Error("input was modified")
+	}
+	assertStoredColourKept(t, ud11, "orange")
+}
+
+func TestPatchSummonColourCompressedZSTD(t *testing.T) {
+	bnd4, colourAt := goodPhantom.bnd4()
+	dcx := flushedDCX(t, bnd4)
+	assertCompressedAt(t, dcx, colourAt)
+
+	ud11 := syntheticPS4UserData11(t, dcx)
+	for _, c := range append(documentedColours[1:], documentedColours[0]) {
+		want := bytes.Clone(bnd4)
+		row := c.rowBytes()
+		copy(want[colourAt:], row[:])
+		ud11 = patchColour(t, ud11, c.ID) // each edit starts from the previous one
+		assertColour(t, ud11, c.ID)
+		assertRegulation(t, ud11, want)
+	}
+}
+
+func TestPatchSummonColourAcrossABlockBoundary(t *testing.T) {
+	const boundary = 2 * zstdDecompBlockSize
+	// Distance of the colour bytes from the start of the param.
+	const colourRel = phantomIndexEnd + 0x40 + 56 + 0x14
+
+	for before := 1; before < 6; before++ {
+		colourAt := boundary - before
+		bnd4, _ := goodPhantom.bnd4()
+		const paramLen = phantomIndexEnd + 0x40 + 11*56
+		param := bytes.Clone(bnd4[synthPhantomOff : synthPhantomOff+paramLen])
+		clear(bnd4[synthPhantomOff : synthPhantomOff+paramLen])
+		copy(bnd4[colourAt-colourRel:], param)
+		moved := 0
+		for i := range 2 { // the two BND4 file entries, in either order
+			field := bnd4[0x40+i*0x24+24:]
+			if binary.LittleEndian.Uint32(field) == synthPhantomOff {
+				binary.LittleEndian.PutUint32(field, uint32(colourAt-colourRel))
+				moved++
+			}
+		}
+		if moved != 1 {
+			t.Fatalf("fixture: moved %d entries", moved)
+		}
+
+		compressed := flushedDCX(t, bnd4)
+		assertCompressedAt(t, compressed, colourAt)
+		for name, dcx := range map[string][]byte{
+			"raw":        rawBlockDCX(t, bnd4, zstdDecompBlockSize),
+			"compressed": compressed,
+		} {
+			t.Run(fmt.Sprintf("%s, %d bytes before", name, before), func(t *testing.T) {
+				ud11 := syntheticPS4UserData11(t, dcx)
+				assertColour(t, ud11, "orange")
+				want := bytes.Clone(bnd4)
+				copy(want[colourAt:], []byte{80, 210, 90, 78, 0, 72})
+				patched := patchColour(t, ud11, "green")
+				assertColour(t, patched, "green")
+				assertRegulation(t, patched, want)
+				assertRegulation(t, patchColour(t, patched, "orange"), bnd4)
+			})
+		}
 	}
 }
