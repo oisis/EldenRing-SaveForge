@@ -433,7 +433,7 @@ func parseParamTable(bnd4 []byte, fileName, wantType string, wantRowSize int) (*
 
 	rowCount := int(binary.LittleEndian.Uint16(p[paramOffRowCount:]))
 	indexEnd := paramRowEntryOff + rowCount*paramRowEntrySize
-	if rowCount < 2 || indexEnd > len(p) {
+	if rowCount < 1 || indexEnd > len(p) {
 		return nil, errUnsupportedShopRegulation
 	}
 
@@ -456,6 +456,11 @@ func parseParamTable(bnd4 []byte, fileName, wantType string, wantRowSize int) (*
 		// Rows are stored back to back; a differing stride means a different
 		// PARAMDEF than the one these field offsets were verified against.
 		if prevDataOff >= 0 && off-prevDataOff != wantRowSize {
+			return nil, errUnsupportedShopRegulation
+		}
+		// A single row has no neighbour to measure the stride against, so it
+		// has to end exactly where the param type name starts.
+		if rowCount == 1 && typeOff-off != wantRowSize {
 			return nil, errUnsupportedShopRegulation
 		}
 		prevDataOff = off
