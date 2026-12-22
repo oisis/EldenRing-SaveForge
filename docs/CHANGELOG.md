@@ -4,11 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### feat(regulation): choose the colour of summoned cooperators
+### feat(regulation): choose the colours of other players
 
-Advanced has a new Summon Colour tab for PS4 / PS5 saves. It offers orange (the
-game's default), green, grey, turquoise, pink and yellow. Invaders stay red and
-Hunters stay blue. The colours have not been checked on a console yet.
+Advanced has a new Player Colours tab for PS4 / PS5 saves. Cooperators, invaders
+and Hunters each get their own colour: the game's default, green, grey, turquoise,
+pink or yellow. The colours have not been checked in game yet.
+
+### feat(regulation): wait less and move the camera
+
+The new Quality of Life tab in Advanced, also for PS4 / PS5 saves, can shorten the
+screen after death, show Sites of Grace and map markers on the compass from 150 m,
+speed up the world map and let you walk through spirit ashes sooner. Sliders set
+the camera distance and field of view, separately on foot and on Torrent. Every
+option can go back to the game's default. The values have not been checked in game
+yet.
+
+### fix(regulation): explain a save without free space
+
+When a network preset, a colour or a setting no longer fits in the save, the
+message now says why and that switching other options back frees no space.
 
 ### fix(regulation): write older PS4 regulations the way the game does
 

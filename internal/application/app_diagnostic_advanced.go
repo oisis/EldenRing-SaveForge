@@ -14,13 +14,16 @@ import (
 // planner; the sanitizer and per-field emission are never re-implemented.
 
 // Action tags every Advanced diagnostic record carries. They mirror the labels
-// on the general network_params_* and summon_colour_* events, so a diagnostics
-// reader can correlate the coarse and detailed records of one write. The strings
+// on the general network_params_*, *_colour_* and quality_of_life_* events, so a
+// diagnostics reader can correlate the coarse and detailed records of one write. The strings
 // are closed and backend-owned — never derived from renderer input.
 const (
 	actionAdvancedSetNetworkParams   = "network_params_apply"
 	actionAdvancedResetNetworkParams = "network_params_reset"
 	actionAdvancedSetSummonColour    = "summon_colour_apply"
+	actionAdvancedSetInvaderColour   = "invader_colour_apply"
+	actionAdvancedSetHunterColour    = "hunter_colour_apply"
+	actionAdvancedSetQualityOfLife   = "quality_of_life_apply"
 )
 
 // stageAdvancedPatch is the closed technical stage a NetworkParam mutation
