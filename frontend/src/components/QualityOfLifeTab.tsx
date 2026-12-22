@@ -33,9 +33,6 @@ const same = (a: number, b: number) => Math.abs(a - b) < FLOAT_NOISE;
 const inRange = (s: core.QualityOfLifeSlider, value: number) =>
     value > s.min - FLOAT_NOISE && value < s.max + FLOAT_NOISE;
 const clean = (value: number) => Number(value.toFixed(4));
-// A value outside the range is shown as it is, not rounded to the step.
-const shownValue = (s: core.QualityOfLifeSlider, value: number) =>
-    clean(inRange(s, value) ? Math.round(value / s.step) * s.step : value);
 
 // The settings in the draft that differ from what the save holds.
 function changesOf(saved: core.QualityOfLife, draft: Draft): Draft {
@@ -230,7 +227,7 @@ interface SettingSliderProps {
 // A value outside the range leaves the thumb at the end of the track.
 function SettingSlider({setting, value, disabled, onChange}: SettingSliderProps) {
     const {group, label, unit, min, max, step} = setting;
-    const text = `${shownValue(setting, value)}${unit}`;
+    const text = `${clean(value)}${unit}`;
     return (
         <div className="space-y-1.5">
             <div className="flex items-baseline justify-between">

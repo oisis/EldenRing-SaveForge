@@ -138,6 +138,13 @@ describe('QualityOfLifeTab', () => {
         expect(screen.getByText('4.5 m')).toBeTruthy();
     });
 
+    it('shows a stored value between two steps as it is', async () => {
+        await renderLoaded({ footDistance: 3.8399999141693115 });
+        expect(screen.getByText('3.84 m')).toBeTruthy();
+        expect(apply().disabled).toBe(true);
+        expect(groupDefault('On foot').disabled).toBe(false);
+    });
+
     it('keeps untouched custom values out of the write', async () => {
         await renderLoaded({ respawn: 'custom', footDistance: 12.34 });
 
