@@ -83,36 +83,8 @@ jobs:
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
 
-      - name: Extract release notes from changelog
-        run: |
-          awk -v version="${{ steps.version.outputs.version }}" '
-            BEGIN {
-              target = "## [" version "]"
-            }
-            $0 == target || index($0, target " - ") == 1 {
-              found = 1
-              next
-            }
-            found && /^## \[/ {
-              exit
-            }
-            found {
-              print
-              if ($0 !~ /^[[:space:]]*$/) {
-                has_content = 1
-              }
-            }
-            END {
-              if (!found) {
-                print "Missing changelog section for version " version > "/dev/stderr"
-                exit 1
-              }
-              if (!has_content) {
-                print "Changelog section for version " version " is empty" > "/dev/stderr"
-                exit 1
-              }
-            }
-          ' docs/CHANGELOG.md > release-notes.md
+      - name: Create release notes from changelog
+        run: scripts/release-notes.sh "${{ steps.version.outputs.version }}" docs/CHANGELOG.md "${{ github.server_url }}/${{ github.repository }}" > release-notes.md
 
       - name: Create or update draft release
         uses: softprops/action-gh-release@v3
