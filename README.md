@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/demo.gif" width="90%" alt="Tour of Elden Ring SaveForge: item database, build templates, equipment, appearance presets, Sites of Grace, attributes and save conversion"/>
+  <img src="docs/screenshots/demo.gif" width="90%" alt="Tour of Elden Ring SaveForge: item database, equipment, build templates, appearance presets, attributes and tools in the light theme, then the dark and Elden Ring themes"/>
 </p>
 
 ## What you can do
@@ -99,7 +99,7 @@ Playing online with an edited save can get your account banned. SaveForge starts
 </p>
 <p align="center">
   <a href="docs/screenshots/sites-of-grace.png"><img src="docs/screenshots/sites-of-grace.png" width="49%" alt="Sites of Grace"/></a>
-  <a href="docs/screenshots/convert-format.png"><img src="docs/screenshots/convert-format.png" width="49%" alt="PS4 to PC conversion"/></a>
+  <a href="docs/screenshots/convert-format.png"><img src="docs/screenshots/convert-format.png" width="49%" alt="Tools: themes, safety profiles and PS4 to PC conversion"/></a>
 </p>
 
 </details>
