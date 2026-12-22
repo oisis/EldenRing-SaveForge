@@ -996,7 +996,7 @@ func findParamEntryInBND4(bnd4 []byte, name string) (dataOffset int, size int, e
 			compSize := int(binary.LittleEndian.Uint64(bnd4[entryOff+8 : entryOff+16]))
 			dataOff := int(binary.LittleEndian.Uint32(bnd4[entryOff+24 : entryOff+28]))
 
-			if dataOff < 0 || compSize < 0 || dataOff+compSize > len(bnd4) {
+			if dataOff > len(bnd4) || compSize < 0 || compSize > len(bnd4)-dataOff {
 				// Bounds message keeps the historical short form ("NetworkParam", not
 				// "NetworkParam.param") so the Network contract stays unchanged.
 				return 0, 0, fmt.Errorf("%s data exceeds BND4 bounds", strings.TrimSuffix(name, ".param"))
