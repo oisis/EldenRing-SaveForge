@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -322,10 +321,5 @@ func repackTable(ud11, bnd4 []byte, first, last int) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("extract regulation: %w", err)
 	}
-	result, err := repackRegulation(ud11, blob, bnd4, iv, dcxFormat, first, last)
-	if errors.Is(err, errRegulationNoRoom) {
-		return nil, fmt.Errorf("the save has no room left for this many game data changes, "+
-			"and setting other options back does not free space: %w", err)
-	}
-	return result, err
+	return repackRegulation(ud11, blob, bnd4, iv, dcxFormat, first, last)
 }

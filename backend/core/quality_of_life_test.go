@@ -404,6 +404,16 @@ func TestPatchQualityOfLifeNoRoom(t *testing.T) {
 	if !bytes.Equal(ud11, original) {
 		t.Error("input was modified")
 	}
+
+	// Colours and network presets explain a full save the same way.
+	full := patchQoL(t, ud11, QualityOfLifeChange{Switches: map[string]bool{"respawn": true}})
+	_, colourErr := PatchPlayerColour(full, "invaders", "pink")
+	_, networkErr := PatchNetworkParams(full, NetworkParamAggressiveReds())
+	for _, err := range []error{colourErr, networkErr} {
+		if err == nil || !strings.Contains(err.Error(), "no room left") {
+			t.Errorf("error on a full save = %v", err)
+		}
+	}
 }
 
 func TestQualityOfLifeColoursAndNetworkPresetSurviveEachOther(t *testing.T) {

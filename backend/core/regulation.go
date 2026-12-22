@@ -625,6 +625,10 @@ func repackRegulation(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string, firs
 	// recalculate the MD5 below, so any valid recompression is accepted on PC.
 	if dcxFormat == dcxFormatZSTD && regStart == ud11UnkSize {
 		newRegBlob, err = patchZSTDStreamRawBlock(regBlob, bnd4Data, firstBND4, lastBND4)
+		if errors.Is(err, errRegulationNoRoom) {
+			return nil, fmt.Errorf("the save has no room left for this many game data changes, "+
+				"and setting other options back does not free space: %w", err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("rawblock patch: %w", err)
 		}
@@ -868,7 +872,7 @@ func compressDCX(bnd4Data []byte, format string) ([]byte, error) {
 // regulation.bin. FromSoftware encodes with FLUSH_BLOCK every 64 KB of plaintext.
 const zstdDecompBlockSize = 64 * 1024
 
-// errRegulationNoRoom lets callers explain a full save to the player.
+// errRegulationNoRoom lets repackRegulation explain a full save to the player.
 var errRegulationNoRoom = errors.New("patched regulation does not fit in the save")
 
 // patchZSTDStreamRawBlock replaces the ZSTD block(s) covering the BND4 byte range
