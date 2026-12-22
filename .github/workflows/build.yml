@@ -69,10 +69,6 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: macos-latest
-            platform: darwin
-            arch: arm64
-            artifact_prefix: ER-SaveForge-macos-arm64
           - os: ubuntu-latest
             platform: linux
             arch: amd64
@@ -115,13 +111,6 @@ jobs:
       - name: Install frontend dependencies
         run: cd frontend && npm ci
 
-      - name: Build (macOS)
-        if: matrix.platform == 'darwin'
-        env:
-          GOARCH: ${{ matrix.arch }}
-          CGO_ENABLED: 1
-        run: wails build -platform darwin/${{ matrix.arch }} -o "Elden Ring SaveForge"
-
       - name: Build (Linux)
         if: matrix.platform == 'linux'
         env:
@@ -131,13 +120,6 @@ jobs:
       - name: Build (Windows)
         if: matrix.platform == 'windows'
         run: wails build -platform windows/amd64 -o "Elden Ring SaveForge.exe"
-
-      - name: Package macOS app
-        if: matrix.platform == 'darwin'
-        run: |
-          cd build/bin
-          APP_BUNDLE=$(ls -d *.app | head -1)
-          zip -r "${{ matrix.artifact_prefix }}-${{ steps.version.outputs.version }}.zip" "$APP_BUNDLE"
 
       - name: Package Linux AppImage
         if: matrix.platform == 'linux'
@@ -181,6 +163,60 @@ jobs:
         with:
           name: ${{ matrix.artifact_prefix }}-${{ steps.version.outputs.version }}
           path: build/bin/${{ matrix.artifact_prefix }}-${{ steps.version.outputs.version }}.zip
+
+  # Separate from the matrix: macOS runners can be unavailable for hours, and the
+  # Windows and Linux packages must not wait for them.
+  build-macos:
+    needs: [check, test]
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: macos-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      ARTIFACT_PREFIX: ER-SaveForge-macos-arm64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract version
+        id: version
+        run: |
+          VER=$(grep '^VERSION=' Makefile | head -1 | cut -d= -f2)
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.0"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.15.0
+
+      - name: Install frontend dependencies
+        run: cd frontend && npm ci
+
+      - name: Build
+        env:
+          GOARCH: arm64
+          CGO_ENABLED: 1
+        run: wails build -platform darwin/arm64 -o "Elden Ring SaveForge"
+
+      - name: Package macOS app
+        run: |
+          cd build/bin
+          APP_BUNDLE=$(ls -d *.app | head -1)
+          zip -r "${ARTIFACT_PREFIX}-${{ steps.version.outputs.version }}.zip" "$APP_BUNDLE"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_PREFIX }}-${{ steps.version.outputs.version }}
+          path: build/bin/${{ env.ARTIFACT_PREFIX }}-${{ steps.version.outputs.version }}.zip
 
   release:
     needs: build
@@ -247,3 +283,26 @@ jobs:
           body_path: release-notes.md
           generate_release_notes: false
           files: artifacts/**/*.zip
+
+  # Adds the macOS package to the release above. If build-macos fails, use
+  # "Re-run failed jobs": it repeats the macOS build and then this job.
+  release-macos:
+    needs: [build-macos, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ER-SaveForge-macos-arm64-${{ needs.build-macos.outputs.version }}
+          path: artifacts
+
+      # Files only: without name and body the action leaves the release text as is.
+      - name: Add macOS package to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ needs.build-macos.outputs.version }}
+          files: artifacts/*.zip
+          fail_on_unmatched_files: true
