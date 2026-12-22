@@ -410,8 +410,8 @@ func TestSummonColourDFLT(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compressDCX: %v", err)
 	}
-	// A complete zlib stream ends in an Adler-32, which compressDCX leaves out:
-	// with it, any recompression is visible in the bytes.
+	// The extra trailing bytes are there so that a needless recompression would
+	// show in the bytes.
 	dcx = binary.BigEndian.AppendUint32(dcx, adler32.Checksum(bnd4))
 	binary.BigEndian.PutUint32(dcx[32:], uint32(len(dcx)-76))
 	ud11 := syntheticPS4UserData11(t, dcx)

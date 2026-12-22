@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"compress/flate"
+	"compress/zlib"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
@@ -721,6 +722,8 @@ func decompressDCX(dcxData []byte, format string) ([]byte, error) {
 		if len(compressed) < 2 {
 			return nil, fmt.Errorf("DFLT compressed data too short")
 		}
+		// Raw deflate past the zlib header, not zlib.NewReader: saves written by
+		// earlier releases have no Adler-32 trailer and must still open.
 		reader := flate.NewReader(bytes.NewReader(compressed[2:]))
 		defer reader.Close()
 		result, err := io.ReadAll(reader)
@@ -748,17 +751,16 @@ func compressDCX(bnd4Data []byte, format string) ([]byte, error) {
 
 	case dcxFormatDFLT:
 		var buf bytes.Buffer
-		// Write 2-byte zlib header (0x78 0x9C = default compression)
-		buf.Write([]byte{0x78, 0x9C})
-		writer, err := flate.NewWriter(&buf, flate.DefaultCompression)
+		// The game's own stream uses best compression (header 0x78 0xDA).
+		writer, err := zlib.NewWriterLevel(&buf, zlib.BestCompression)
 		if err != nil {
-			return nil, fmt.Errorf("deflate writer: %w", err)
+			return nil, fmt.Errorf("zlib writer: %w", err)
 		}
 		if _, err := writer.Write(bnd4Data); err != nil {
-			return nil, fmt.Errorf("deflate write: %w", err)
+			return nil, fmt.Errorf("zlib write: %w", err)
 		}
 		if err := writer.Close(); err != nil {
-			return nil, fmt.Errorf("deflate close: %w", err)
+			return nil, fmt.Errorf("zlib close: %w", err)
 		}
 		compressed = buf.Bytes()
 
@@ -793,7 +795,7 @@ func compressDCX(bnd4Data []byte, format string) ([]byte, error) {
 		binary.BigEndian.PutUint32(dcx[64:68], 0x00010100)
 	case dcxFormatDFLT:
 		dcx[48] = 9  // compression level
-		dcx[52] = 15 // window bits
+		dcx[56] = 15 // window bits
 		binary.BigEndian.PutUint32(dcx[64:68], 0x00010100)
 	}
 
