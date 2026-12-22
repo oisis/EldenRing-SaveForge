@@ -24,6 +24,9 @@ import (
 type ItemsLayoutSource struct {
 	InventoryItems []editor.EditableItem
 	StorageItems   []editor.EditableItem
+	// KeyItems are records of the separate Key Items block. They are exported
+	// as inventory entries without a layout row: the game orders that block.
+	KeyItems []editor.EditableItem
 }
 
 // EntryID prefixes. Each entry's ID is `<prefix>_<4-digit-zero-padded
@@ -36,6 +39,7 @@ type ItemsLayoutSource struct {
 const (
 	inventoryEntryIDPrefix = "inv"
 	storageEntryIDPrefix   = "sto"
+	keyItemEntryIDPrefix   = "key"
 )
 
 // ItemsExportReport accumulates per-entry skip notices. The exporter
@@ -157,6 +161,15 @@ func buildItemsAndLayouts(
 			})
 			layoutPos++
 		}
+	}
+
+	for arrayIdx, it := range src.KeyItems {
+		entry, skip := convertEditableToV2Entry(it, fmt.Sprintf("%s_%04d", keyItemEntryIDPrefix, arrayIdx), ItemLocationInventory)
+		if skip != nil {
+			report.Skipped = append(report.Skipped, *skip)
+			continue
+		}
+		items.Entries = append(items.Entries, entry)
 	}
 
 	return items, invLayout, stoLayout, report

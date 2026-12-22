@@ -201,7 +201,7 @@ func previewYAMLPayload(data []byte, path string) LoadedTemplatePreview {
 			Path: path,
 		}
 	}
-	report := templates.PreviewBuildTemplateImport(tpl, templates.ImportPreviewOptions{Mode: "append"})
+	report := templates.PreviewBuildTemplateImport(tpl, templates.ImportPreviewOptions{Mode: "append", DirectApply: true})
 	return LoadedTemplatePreview{
 		Report: report,
 		JSON:   string(canonical),
@@ -767,7 +767,7 @@ func (a *App) PreviewBuildTemplateFromLibrary(id string) (LoadedTemplatePreview,
 	if err != nil {
 		return LoadedTemplatePreview{}, fmt.Errorf("PreviewBuildTemplateFromLibrary: marshal: %w", err)
 	}
-	report := templates.PreviewBuildTemplateImport(tpl, templates.ImportPreviewOptions{Mode: "append"})
+	report := templates.PreviewBuildTemplateImport(tpl, templates.ImportPreviewOptions{Mode: "append", DirectApply: true})
 	return LoadedTemplatePreview{
 		Report: report,
 		JSON:   string(data),
@@ -913,7 +913,7 @@ func (a *App) SaveImportedBuildTemplateJSONToLibrary(jsonText string) (templates
 	if err != nil {
 		return templates.LibraryTemplateEntry{}, fmt.Errorf("SaveImportedBuildTemplateJSONToLibrary: %w", err)
 	}
-	report := templates.PreviewBuildTemplateImport(tpl, templates.ImportPreviewOptions{Mode: "append"})
+	report := templates.PreviewBuildTemplateImport(tpl, templates.ImportPreviewOptions{Mode: "append", DirectApply: true})
 	if !report.OK {
 		return templates.LibraryTemplateEntry{}, fmt.Errorf("SaveImportedBuildTemplateJSONToLibrary: imported template has %d blocking issue(s); refusing to save", len(report.Errors))
 	}

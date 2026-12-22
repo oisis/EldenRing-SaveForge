@@ -153,9 +153,9 @@ The button opens a single Templates UI surface (modal or panel — the exact sha
 | Section | Requires open character? | Requires open session? |
 |---|---|---|
 | Library | no | no |
-| Create | yes | yes |
-| Import (file + URL) | no | only when "Apply directly" is chosen |
-| Apply Preview | yes (target character) | yes (target session) |
+| Create | yes | no |
+| Import (file + URL) | no | no |
+| Apply Preview | yes (target character) | no |
 
 ### 6.3. Retention of the existing dropdown
 
@@ -941,7 +941,7 @@ equipment + spells + `CreateTemplateV2Modal` checkboxes) shipped
   - **Equipment** exports up to **18 supported slots**: 6 weapon, 4 ammo, 4 armor, and the active `talisman1..4`. Talisman slots the source has **not** unlocked are omitted entirely (never emitted as clears). `talisman5` has no native write contract and is never exported.
   - **Spells** exports all **14** slots.
   - Every empty *supported* slot is emitted as an **explicit clear** (`baseItemID: 0`), so applying the template strips stale gear / spells from the target rather than leaving them behind.
-  - Equipment is **mutually exclusive** with every Inventory-mutating section — `inventory.workspace`, `items`, `inventoryLayout`, `storageLayout` — on **all three paths**: create-from-character (rejected in `BuildV2Template` and at the UI), import preview (`PreviewBuildTemplateImport` → `equipment_inventory_combo_unsupported` hard error), and direct apply (`ApplyBuildTemplateV2ToCharacterJSON` re-rejects before session gating and any mutation). The reason is the split between the **native Inventory / GaMap** equipment resolves handles from and the **Sort Order workspace** those sections mutate: items they stage or reorder are not committed to `slot.GaMap` until the user clicks Save changes. Equipment **may** be combined with `profile` / `stats` / `spells`.
+  - *(Lifted for export and direct apply, see "Direct apply and whole-character templates".)* Equipment is **mutually exclusive** with every Inventory-mutating section — `inventory.workspace`, `items`, `inventoryLayout`, `storageLayout` — on **all three paths**: create-from-character (rejected in `BuildV2Template` and at the UI), import preview (`PreviewBuildTemplateImport` → `equipment_inventory_combo_unsupported` hard error), and direct apply (`ApplyBuildTemplateV2ToCharacterJSON` re-rejects before session gating and any mutation). The reason is the split between the **native Inventory / GaMap** equipment resolves handles from and the **Sort Order workspace** those sections mutate: items they stage or reorder are not committed to `slot.GaMap` until the user clicks Save changes. Equipment **may** be combined with `profile` / `stats` / `spells`.
   - Preview → Save to Library preserves the **exact** canonical JSON (`SaveImportedBuildTemplateJSONToLibrary` stores the previewed payload; `PreviewBuildTemplateFromLibrary` reloads it verbatim), so a create → preview → library → apply round-trip carries the full loadout intact.
   - Equipment / spells **Apply** does not require an open Sort Order workspace (`ApplyTemplateV2Options.SessionID` unused for these sections). An open Inventory Edit Session for the target is still a conflict for a profile / stats / equipment / spells template — the existing session policy blocks the direct character-section mutation with the "close the Sort Order workspace" gate.
 - **Files**: `internal/application/app_templates_v2.go` (equipment/spells source builders off the cloned slot), `app_templates_v2_equipment.go` (equipped-armaments scanner + resolver), `backend/templates/export_v2.go` (section-combination gate), `frontend/src/components/templates/CreateTemplateV2Modal.tsx` (equipment + spells checkboxes with the exclusivity gate).
@@ -1879,6 +1879,68 @@ equipment + spells + `CreateTemplateV2Modal` checkboxes) shipped
   - `cd frontend && npx tsc --noEmit` — clean.
   - `cd frontend && npx vitest run src/components/templates
      src/wails-bindings.contract` — green.
+
+### Direct apply and whole-character templates (1.9.0, 2026-12-22)
+
+This section is the current contract for the UI. It supersedes the Sort Order
+session requirements of Phases 7a to 8E.2 and the equipment and items exclusion
+of Phases 7b.1 and 7d.4b. Those paths remain in the backend for callers that do
+not set `ApplyTemplateV2Options.Direct`.
+
+What a template can carry:
+
+- `sections.items` exports every item category, not only the eight the Sort
+  Order workspace edits. Records without a portable meaning, such as unknown
+  IDs, are left out. `items.allCategories` marks an export that covers whole
+  containers.
+- `BuildTemplateV2ExportOptions.ItemScope` picks the items: `all`, `inventory`,
+  `storage` or `equipped`. `SkipKeyItems` leaves key items out. A scope exports
+  only the layouts of the containers it covers, and `equipped` exports none.
+- `sections.quickSlots` holds 10 Quick Items, 6 Pouch slots and 2 Wondrous
+  Physick tears. A list position is a slot number, `baseItemID: 0` clears a slot
+  and a missing list leaves the target's slots alone.
+- Equipment, items, layouts, spells and quick slots can share one template.
+
+What a direct apply does:
+
+- It writes the whole template to the character under the slot lock as one undo
+  step. An error restores the slot, and nothing is written when the preview has
+  errors.
+- An open Sort Order session without changes is closed, because the apply makes
+  it stale. A session with unsaved changes blocks the apply.
+- The older `inventory.workspace` section is read as items plus layouts
+  (`templates.NormalizeToItems`). The backend accepts schema v1 as well, but the
+  window still offers Apply only for schema v2.
+- Unknown items, cut content and ban-risk items are skipped with a warning
+  (`item_not_applied`, `item_flagged_skipped`).
+- By default missing items are added and owned ones are kept. Identical weapons
+  count separately, and stacks are topped up to the template's quantity. A
+  quantity above the game's limit is trimmed with `item_quantity_trimmed`.
+- `ReplaceItems` also removes what the template does not list. It covers only a
+  container whose layout is in the template. Key items, flasks, reusable, quest
+  and multiplayer tools always stay, and so do records SaveForge does not know.
+  Without `items.allCategories` only the categories present in the template are
+  cleared, because older exports left the others out.
+- Of several identical copies a replace keeps the equipped one. A slot whose item
+  is removed is emptied and reported with `equipped_item_removed`. A Spirit Ash
+  that changes its level returns to its Quick Item or Pouch slot, and a memorised
+  spell stays unless the template carries spells.
+- Equipment is matched to the exact variant first. A talisman already worn in a
+  slot the template leaves out moves to the slot the template names.
+- A layout sets the acquisition order (`core.OrderRecords`). Physical rows do
+  not move, because the game's equipment links point at them.
+- Memory Stones and Talisman Pouches follow the profile fields and are not added
+  as items. Equipped talismans and spells beyond the target's slots are skipped
+  with a warning.
+- Attributes without a level in the template also set the level that matches
+  them.
+
+Tested offline in Elden Ring 1.17.2 on PC: a whole character (1478 records), an
+equipped build and a storage-only template were applied to two low-level
+characters and loaded. The order, equipment, spells, quick slots and storage
+matched the template, and the save the game wrote for the whole-character
+target held the same records in the same order. Applying to PS4 saves is covered
+by local tests with real save copies, not on a console.
 
 ---
 

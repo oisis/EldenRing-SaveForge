@@ -54,6 +54,17 @@ type ApplyTemplateV2Options struct {
 	// override". A non-nil override with an unknown ClassID is rejected
 	// fail-closed before any mutation.
 	ClassOverride *ClassOverride `json:"classOverride,omitempty"`
+
+	// Direct writes every selected section straight into the character as one
+	// undoable change, without a Sort Order session. See
+	// applyBuildTemplateDirect.
+	Direct bool `json:"direct,omitempty"`
+
+	// ReplaceItems is the user's explicit choice to make a container match the
+	// template: build items the template does not list are removed from every
+	// container whose layout the template carries. Direct only. A template can
+	// never request this by itself.
+	ReplaceItems bool `json:"replaceItems,omitempty"`
 }
 
 // ClassOverride carries the runtime class selection for the
@@ -87,9 +98,11 @@ type ApplyTemplateV2Result struct {
 	// present + active session). Profile/stats-only applies leave both
 	// counters at zero. Workspace is the post-apply snapshot of the
 	// active session; nil when no workspace mutation happened.
-	InventoryItemsApplied int                                `json:"inventoryItemsApplied"`
-	StorageItemsApplied   int                                `json:"storageItemsApplied"`
-	Workspace             *editor.InventoryWorkspaceSnapshot `json:"workspace,omitempty"`
+	InventoryItemsApplied int `json:"inventoryItemsApplied"`
+	StorageItemsApplied   int `json:"storageItemsApplied"`
+	// ItemsRemoved counts the records a direct replace removed.
+	ItemsRemoved int                                `json:"itemsRemoved"`
+	Workspace    *editor.InventoryWorkspaceSnapshot `json:"workspace,omitempty"`
 
 	// Phase 7b.1 — equipment apply counter. Number of ChrAsmEquipment
 	// slots actually written to slot.Data by SaveSlot.WriteEquipment.
@@ -133,6 +146,7 @@ var (
 		"scadutreeBlessing",
 		"shadowRealmBlessing",
 		"talismanSlots",
+		"memoryStones",
 	}
 	statsApplyOrder = []string{
 		"vigor",
@@ -181,6 +195,9 @@ var (
 // Infrastructure failures (no save loaded, invalid character index,
 // internal VM mapping crash) return non-nil error.
 func (a *App) ApplyBuildTemplateV2ToCharacterJSON(charIdx int, jsonText string, opts ApplyTemplateV2Options) (ApplyTemplateV2Result, error) {
+	if opts.Direct {
+		return a.applyBuildTemplateDirect(charIdx, jsonText, opts)
+	}
 	mode := opts.Mode
 	if mode == "" {
 		mode = "append"
@@ -631,77 +648,9 @@ func (a *App) ApplyBuildTemplateV2ToCharacterJSON(charIdx int, jsonText string, 
 	// stat check → RecalculateLevel → consistency validation → Soul Memory
 	// minimum. Direct Apply (DeriveLevelFromStats=false, ClassOverride=nil)
 	// skips this block entirely and keeps the legacy contract.
-	if opts.ClassOverride != nil || opts.DeriveLevelFromStats {
-		classForValidation := charVM.Class
-		if opts.ClassOverride != nil {
-			cs := db.GetClassStats(opts.ClassOverride.ClassID)
-			if cs == nil {
-				report.OK = false
-				report.Errors = append(report.Errors, templates.ImportPreviewIssue{
-					Severity: "error",
-					Code:     templates.IssueCodeStructureInvalid,
-					Message:  fmt.Sprintf("class override: unknown class ID %d", opts.ClassOverride.ClassID),
-				})
-				return ApplyTemplateV2Result{CharIndex: charIdx, Preview: report, Applied: false}, nil
-			}
-			charVM.Class = cs.ID
-			charVM.ClassName = cs.Name
-			classForValidation = cs.ID
-			applied = appendUniqueString(applied, "profile.class")
-			skipped = removeString(skipped, "profile.class")
-		}
-		if opts.DeriveLevelFromStats {
-			// Step 4 — fail-closed: every effective final stat must be >= the
-			// class minimum. No ClampToClassMinimums here: a below-minimum stat
-			// is a rejected payload, not something to silently raise (the UI
-			// raises + re-enables sub-minimum stats on class change; a payload
-			// that still violates the minimum is a bug we surface, not hide).
-			if cs := db.GetClassStats(classForValidation); cs != nil {
-				if errs := statsBelowClassMinimum(charVM, cs); len(errs) > 0 {
-					report.OK = false
-					for _, e := range errs {
-						report.Errors = append(report.Errors, templates.ImportPreviewIssue{
-							Severity: "error", Code: templates.IssueCodeStructureInvalid, Message: e,
-						})
-					}
-					return ApplyTemplateV2Result{CharIndex: charIdx, Preview: report, Applied: false}, nil
-				}
-			}
-			// Step 6 — derive level from the eight effective final stats.
-			charVM.RecalculateLevel()
-			applied = appendUniqueString(applied, "profile.level")
-
-			// Step 7 — class-aware consistency validation (stat minima, level
-			// formula, bounds). Overrides path only; Direct Apply keeps its
-			// partial-apply contract untouched.
-			if consistency := charVM.ValidateStatsConsistency(classForValidation); !consistency.Valid {
-				report.OK = false
-				for _, e := range consistency.Errors {
-					report.Errors = append(report.Errors, templates.ImportPreviewIssue{
-						Severity: "error", Code: templates.IssueCodeStructureInvalid, Message: e,
-					})
-				}
-				return ApplyTemplateV2Result{CharIndex: charIdx, Preview: report, Applied: false}, nil
-			}
-
-			// Steps 8-9 — Soul Memory minimum for the derived level. Reject an
-			// EXPLICIT override below the minimum (no silent clamp). When Soul
-			// Memory was not explicitly overridden, ApplyVMToParsedSlot's
-			// NormalizeSoulMemory floors it to the minimum — the effective
-			// value the UI previews to the user.
-			if containsString(applied, "profile.soulMemory") {
-				minSM := vm.MinimumSoulMemoryForLevel(charVM.Level)
-				if charVM.SoulMemory < minSM {
-					report.OK = false
-					report.Errors = append(report.Errors, templates.ImportPreviewIssue{
-						Severity: "error",
-						Code:     templates.IssueCodeStructureInvalid,
-						Message:  fmt.Sprintf("soul memory %d is below the minimum %d required for the calculated level %d", charVM.SoulMemory, minSM, charVM.Level),
-					})
-					return ApplyTemplateV2Result{CharIndex: charIdx, Preview: report, Applied: false}, nil
-				}
-			}
-		}
+	applied, skipped, ok := applyClassAndLevelOverrides(charVM, opts, &report, applied, skipped)
+	if !ok {
+		return ApplyTemplateV2Result{CharIndex: charIdx, Preview: report, Applied: false}, nil
 	}
 
 	// Phase 7b.1 — equipment resolver runs before the inventory.workspace
@@ -873,37 +822,12 @@ func (a *App) ApplyBuildTemplateV2ToCharacterJSON(charIdx int, jsonText string, 
 		break
 	}
 
-	clearCountApplied := containsString(applied, "profile.clearCount")
-	nameApplied := containsString(applied, "profile.name")
-	levelApplied := containsString(applied, "profile.level")
-
 	a.pushUndoLocked(charIdx)
 
 	if profileOrStatsApplied {
-		if err := vm.ApplyVMToParsedSlot(charVM, slot); err != nil {
+		if err := a.writeTemplateProfile(charIdx, charVM, applied); err != nil {
 			rollbackBoth()
-			return ApplyTemplateV2Result{CharIndex: charIdx, Preview: report, Applied: false}, fmt.Errorf("ApplyBuildTemplateV2: apply VM: %w", err)
-		}
-		slot.SyncPlayerToData()
-
-		// NG+ event flag sync — mirror SaveCharacter (app.go:339-345). The
-		// per-slot offset / buffer guards match the existing pattern; we only
-		// touch flags 50..57 and only when clearCount actually landed.
-		if clearCountApplied && slot.EventFlagsOffset > 0 && slot.EventFlagsOffset < len(slot.Data) {
-			flags := slot.Data[slot.EventFlagsOffset:]
-			for i := uint32(0); i <= 7; i++ {
-				_ = db.SetEventFlag(flags, 50+i, i == slot.Player.ClearCount)
-			}
-		}
-
-		// ProfileSummary update — only the menu fields the apply actually
-		// changed. Mirrors SaveCharacter at app.go:347-349 but split so a
-		// stats-only apply does not pointlessly rewrite the summary.
-		if levelApplied {
-			a.save.ProfileSummaries[charIdx].Level = a.save.Slots[charIdx].Player.Level
-		}
-		if nameApplied {
-			copy(a.save.ProfileSummaries[charIdx].CharacterName[:], a.save.Slots[charIdx].Player.CharacterName[:])
+			return ApplyTemplateV2Result{CharIndex: charIdx, Preview: report, Applied: false}, fmt.Errorf("ApplyBuildTemplateV2: %w", err)
 		}
 	}
 
@@ -1015,6 +939,117 @@ func (a *App) ApplyBuildTemplateV2ToCharacterJSON(charIdx int, jsonText string, 
 	return result, nil
 }
 
+// applyClassAndLevelOverrides runs the Apply-with-overrides preflight on charVM.
+// ok=false means report carries the reason and nothing may be written.
+func applyClassAndLevelOverrides(charVM *vm.CharacterViewModel, opts ApplyTemplateV2Options, report *templates.ImportPreviewReport, applied, skipped []string) (_, _ []string, ok bool) {
+	if opts.ClassOverride != nil || opts.DeriveLevelFromStats {
+		classForValidation := charVM.Class
+		if opts.ClassOverride != nil {
+			cs := db.GetClassStats(opts.ClassOverride.ClassID)
+			if cs == nil {
+				report.OK = false
+				report.Errors = append(report.Errors, templates.ImportPreviewIssue{
+					Severity: "error",
+					Code:     templates.IssueCodeStructureInvalid,
+					Message:  fmt.Sprintf("class override: unknown class ID %d", opts.ClassOverride.ClassID),
+				})
+				return applied, skipped, false
+			}
+			charVM.Class = cs.ID
+			charVM.ClassName = cs.Name
+			classForValidation = cs.ID
+			applied = appendUniqueString(applied, "profile.class")
+			skipped = removeString(skipped, "profile.class")
+		}
+		if opts.DeriveLevelFromStats {
+			// Step 4 — fail-closed: every effective final stat must be >= the
+			// class minimum. No ClampToClassMinimums here: a below-minimum stat
+			// is a rejected payload, not something to silently raise (the UI
+			// raises + re-enables sub-minimum stats on class change; a payload
+			// that still violates the minimum is a bug we surface, not hide).
+			if cs := db.GetClassStats(classForValidation); cs != nil {
+				if errs := statsBelowClassMinimum(charVM, cs); len(errs) > 0 {
+					report.OK = false
+					for _, e := range errs {
+						report.Errors = append(report.Errors, templates.ImportPreviewIssue{
+							Severity: "error", Code: templates.IssueCodeStructureInvalid, Message: e,
+						})
+					}
+					return applied, skipped, false
+				}
+			}
+			// Step 6 — derive level from the eight effective final stats.
+			charVM.RecalculateLevel()
+			applied = appendUniqueString(applied, "profile.level")
+
+			// Step 7 — class-aware consistency validation (stat minima, level
+			// formula, bounds). Overrides path only; Direct Apply keeps its
+			// partial-apply contract untouched.
+			if consistency := charVM.ValidateStatsConsistency(classForValidation); !consistency.Valid {
+				report.OK = false
+				for _, e := range consistency.Errors {
+					report.Errors = append(report.Errors, templates.ImportPreviewIssue{
+						Severity: "error", Code: templates.IssueCodeStructureInvalid, Message: e,
+					})
+				}
+				return applied, skipped, false
+			}
+
+			// Steps 8-9 — Soul Memory minimum for the derived level. Reject an
+			// EXPLICIT override below the minimum (no silent clamp). When Soul
+			// Memory was not explicitly overridden, ApplyVMToParsedSlot's
+			// NormalizeSoulMemory floors it to the minimum — the effective
+			// value the UI previews to the user.
+			if containsString(applied, "profile.soulMemory") {
+				minSM := vm.MinimumSoulMemoryForLevel(charVM.Level)
+				if charVM.SoulMemory < minSM {
+					report.OK = false
+					report.Errors = append(report.Errors, templates.ImportPreviewIssue{
+						Severity: "error",
+						Code:     templates.IssueCodeStructureInvalid,
+						Message:  fmt.Sprintf("soul memory %d is below the minimum %d required for the calculated level %d", charVM.SoulMemory, minSM, charVM.Level),
+					})
+					return applied, skipped, false
+				}
+			}
+		}
+	}
+	return applied, skipped, true
+}
+
+// writeTemplateProfile flushes the profile and stats changes held by charVM to
+// the slot, together with the NG+ flags, Memory Stones and menu summary that
+// belong to the applied fields. The caller holds the slot lock and rolls back
+// on error.
+func (a *App) writeTemplateProfile(charIdx int, charVM *vm.CharacterViewModel, applied []string) error {
+	slot := &a.save.Slots[charIdx]
+	if err := vm.ApplyVMToParsedSlot(charVM, slot); err != nil {
+		return fmt.Errorf("apply VM: %w", err)
+	}
+	slot.SyncPlayerToData()
+
+	// NG+ event flags 50..57 follow the game cycle, as in SaveCharacter.
+	if containsString(applied, "profile.clearCount") && hasEventFlagsRegion(slot) {
+		flags := slot.Data[slot.EventFlagsOffset:]
+		for i := uint32(0); i <= 7; i++ {
+			_ = db.SetEventFlag(flags, 50+i, i == slot.Player.ClearCount)
+		}
+	}
+	if containsString(applied, "profile.memoryStones") {
+		if err := a.applyMemoryStonesToSlot(slot, charVM.MemoryStones); err != nil {
+			return err
+		}
+	}
+	// Only the menu fields the template changed.
+	if containsString(applied, "profile.level") {
+		a.save.ProfileSummaries[charIdx].Level = slot.Player.Level
+	}
+	if containsString(applied, "profile.name") {
+		copy(a.save.ProfileSummaries[charIdx].CharacterName[:], slot.Player.CharacterName[:])
+	}
+	return nil
+}
+
 // applyTemplateV2ProfileToVM mutates charVM with selected+present profile
 // fields and returns (applied, skipped) lists of canonical paths
 // ("profile.level"). profile.class is intentionally added to skipped
@@ -1084,6 +1119,11 @@ func applyProfileFieldToVM(charVM *vm.CharacterViewModel, field string, sec *tem
 			return false
 		}
 		charVM.TalismanSlots = *sec.TalismanSlots
+	case "memoryStones":
+		if sec.MemoryStones == nil {
+			return false
+		}
+		charVM.MemoryStones = *sec.MemoryStones
 	default:
 		return false
 	}

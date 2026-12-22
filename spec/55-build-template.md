@@ -375,6 +375,10 @@ Decision: preview/apply **fail-closes** on `known=false`. The user gets the prec
 
 ## 10. Apply flow
 
+The Templates window applies v1 and v2 templates directly to the character, see
+[spec/56, Direct apply](56-templates-v2.md#direct-apply-and-whole-character-templates-190-2026-12-22).
+The session-based flow below remains in the backend.
+
 ### 10.1. Endpoint contract (Phase D)
 
 ```go

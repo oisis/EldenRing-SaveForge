@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { templates } from '../../../wailsjs/go/models';
+import { ItemsApplyMode } from './ItemsApplyMode';
 import { useModalEscape } from './useModalEscape';
 
 // ImportTemplatePreviewModal renders the dry-run report produced by
@@ -42,7 +43,7 @@ interface Props {
     // surfaces the reason. The button itself owns no apply state — the
     // caller drives the JSON apply (ApplyBuildTemplateV2ToCharacterJSON)
     // and toasts/closes the modal on success.
-    onApplyV2?: () => void;
+    onApplyV2?: (replaceItems: boolean) => void;
     applyingV2?: boolean;
     charIndex?: number;
     saveLoaded?: boolean;
@@ -55,38 +56,7 @@ interface Props {
     onApplyV2WithOverrides?: () => void;
 }
 
-// V2_APPLY_SUPPORTED_SECTIONS — selectedSections values the backend
-// v2 apply layer accepts. Phase 5 added profile/stats; Phase 7a added
-// inventory.workspace behind an active-session check that the SHELL
-// performs after the user clicks Apply (the modal does not know
-// whether a session is currently open). The button stays enabled here
-// for inventory.workspace templates and the shell either forwards the
-// session ID or surfaces the "Open the Sort Order workspace first"
-// toast.
-//
-// Phase 7b.1 adds equipment. Equipment-only templates do NOT require
-// an active session — the writer reads slot.GaMap directly. The
-// combination equipment + inventory.workspace is hard-rejected at the
-// backend preview layer with the dedicated
-// equipment_inventory_combo_unsupported code, so this modal sees a
-// non-OK report and disables Apply automatically without any extra
-// gating here.
-//
-// Phase 7d.4 adds spells. Spells-only templates do NOT require an
-// active session — WriteSpells operates directly on slot.Data and
-// recomputes hash[10] inline. Spells coexist freely with profile/
-// stats/equipment/inventory.workspace; no combo restrictions apply.
-//
-// Phase 8D.2 adds items. sections.items applies as add-missing only
-// and shares the active-session gate with inventory.workspace; the
-// shell performs the session lookup.
-//
-// Phase 8E.2 promotes inventoryLayout / storageLayout from export-only
-// to apply-eligible as reorder-only (the only mode the writer supports
-// today). The backend defaults nil/empty layout mode to reorderOnly
-// and the UI sends the mode explicitly via injectExplicitApplyDefaults.
-// Layout apply also requires an active inventory edit session because
-// the writer mutates sess.Workspace ordering.
+// V2_APPLY_SUPPORTED_SECTIONS lists the sections the backend can apply.
 const V2_APPLY_SUPPORTED_SECTIONS = [
     'profile',
     'stats',
@@ -96,6 +66,7 @@ const V2_APPLY_SUPPORTED_SECTIONS = [
     'items',
     'inventoryLayout',
     'storageLayout',
+    'quickSlots',
 ];
 const LAYOUT_SECTIONS = ['inventoryLayout', 'storageLayout'];
 
@@ -112,6 +83,7 @@ export function ImportTemplatePreviewModal({
     saveLoaded,
     onApplyV2WithOverrides,
 }: Props) {
+    const [replaceItems, setReplaceItems] = useState(false);
     const dialogRef = useRef<HTMLDivElement | null>(null);
     const onDialogKeyDown = useModalEscape(
         onClose,
@@ -291,6 +263,12 @@ export function ImportTemplatePreviewModal({
                                     Spell slots: <span className="font-bold">{spellSlotsPresent.join(', ')}</span>
                                 </div>
                             )}
+                            {(summary?.quickSlotsCount ?? 0) > 0 && (
+                                <div data-testid="import-preview-quick-slots">
+                                    Quick items, pouch and Physick:{' '}
+                                    <span className="font-bold">{summary?.quickSlotsCount} filled</span>
+                                </div>
+                            )}
                             {showItemsBlock && (
                                 <>
                                     <div data-testid="import-preview-items-entries">
@@ -310,8 +288,10 @@ export function ImportTemplatePreviewModal({
                                                 data-testid="import-preview-items-apply-supported"
                                                 className="text-[10px] text-emerald-300/90"
                                             >
-                                                Items: apply supported (add missing only).
-                                                {hasLayoutAlongsideItems
+                                                {replaceItems
+                                                    ? 'Items: apply supported (replace).'
+                                                    : 'Items: apply supported (add missing only).'}
+                                                {hasLayoutAlongsideItems && !replaceItems
                                                     ? ' Missing items are added first, then layout is applied (reorder-only).'
                                                     : ''}
                                             </div>
@@ -345,6 +325,15 @@ export function ImportTemplatePreviewModal({
                                 </>
                             )}
                         </section>
+                    )}
+
+                    {v2ApplyVisible && report.ok && (
+                        <ItemsApplyMode
+                            sections={selectedSections}
+                            replace={replaceItems}
+                            onChange={setReplaceItems}
+                            disabled={applyingV2}
+                        />
                     )}
 
                     {/* Summary */}
@@ -463,10 +452,10 @@ export function ImportTemplatePreviewModal({
                         <button
                             type="button"
                             data-testid="import-preview-apply-v2"
-                            onClick={onApplyV2}
+                            onClick={() => onApplyV2?.(replaceItems)}
                             disabled={!v2ApplyEnabled}
-                            title={v2ApplyDisabledReason || 'Apply schema v2 profile/stats to the selected character.'}
-                            aria-label={v2ApplyDisabledReason || 'Apply schema v2 profile/stats to the selected character.'}
+                            title={v2ApplyDisabledReason || 'Apply this template to the selected character.'}
+                            aria-label={v2ApplyDisabledReason || 'Apply this template to the selected character.'}
                             className={`px-3 py-1 text-[10px] font-black uppercase tracking-wider rounded transition-all ${
                                 v2ApplyEnabled
                                     ? 'bg-green-700/80 text-white hover:bg-green-700 shadow-sm'
@@ -519,6 +508,7 @@ const PROFILE_FIELD_LABELS: Record<string, string> = {
     scadutreeBlessing: 'Scadutree Blessing',
     shadowRealmBlessing: 'Shadow Realm Blessing',
     talismanSlots: 'Talisman Slots',
+    memoryStones: 'Memory Stones',
 };
 
 const STAT_FIELD_LABELS: Record<string, string> = {

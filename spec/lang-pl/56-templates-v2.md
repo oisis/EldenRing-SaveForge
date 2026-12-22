@@ -153,9 +153,9 @@ Przycisk otwiera pojedynczy Templates UI surface (modal lub panel — dokładny 
 | Sekcja | Wymaga otwartej postaci? | Wymaga otwartej sesji? |
 |---|---|---|
 | Library | nie | nie |
-| Create | tak | tak |
-| Import (file + URL) | nie | tylko gdy wybrane "Apply directly" |
-| Apply Preview | tak (postać docelowa) | tak (sesja docelowa) |
+| Create | tak | nie |
+| Import (file + URL) | nie | nie |
+| Apply Preview | tak (postać docelowa) | nie |
 
 ### 6.3. Retention of the existing dropdown
 
@@ -1851,6 +1851,67 @@ Oryginalna pojedyncza Phase 7d dostarczona została jako pięć zdyscyplinowanyc
   - `cd frontend && npx tsc --noEmit` — czysto.
   - `cd frontend && npx vitest run src/components/templates
      src/wails-bindings.contract` — zielone.
+
+### Zapis bezpośredni i szablony całej postaci (1.9.0, 2026-12-22)
+
+Ta sekcja opisuje aktualny kontrakt interfejsu. Zastępuje wymóg otwartej sesji
+Sort Order z faz 7a do 8E.2 oraz zakaz łączenia ekwipunku z przedmiotami z faz
+7b.1 i 7d.4b. Tamte ścieżki zostają w backendzie dla wywołań bez
+`ApplyTemplateV2Options.Direct`.
+
+Co może zawierać szablon:
+
+- `sections.items` eksportuje wszystkie kategorie przedmiotów, nie tylko osiem
+  edytowanych w Sort Order. Rekordy bez przenośnego znaczenia, np. nieznane ID,
+  są pomijane. `items.allCategories` oznacza eksport obejmujący całe pojemniki.
+- `BuildTemplateV2ExportOptions.ItemScope` wybiera przedmioty: `all`,
+  `inventory`, `storage` albo `equipped`. `SkipKeyItems` pomija przedmioty
+  kluczowe. Zakres eksportuje tylko układy pojemników, które obejmuje, a
+  `equipped` nie eksportuje żadnego.
+- `sections.quickSlots` zawiera 10 szybkich przedmiotów, 6 miejsc sakwy i 2 łzy
+  Wondrous Physick. Pozycja na liście to numer miejsca, `baseItemID: 0` czyści
+  miejsce, a brak listy zostawia miejsca postaci bez zmian.
+- Ekwipunek, przedmioty, układy, zaklęcia i szybkie miejsca mogą być w jednym
+  szablonie.
+
+Co robi zapis bezpośredni:
+
+- Zapisuje cały szablon do postaci pod blokadą slotu jako jeden krok cofania.
+  Błąd przywraca slot, a przy błędach podglądu nic nie jest zapisywane.
+- Otwarta sesja Sort Order bez zmian jest zamykana, bo zapis ją dezaktualizuje.
+  Sesja z niezapisanymi zmianami blokuje zapis.
+- Starsza sekcja `inventory.workspace` jest czytana jako przedmioty z układem
+  (`templates.NormalizeToItems`). Backend przyjmuje też schemat v1, ale okno nadal
+  oferuje Apply tylko dla schematu v2.
+- Przedmioty nieznane, wycięte z gry i grożące banem są pomijane z ostrzeżeniem
+  (`item_not_applied`, `item_flagged_skipped`).
+- Domyślnie brakujące przedmioty są dodawane, a posiadane zostają. Identyczne
+  bronie liczą się osobno, a stosy są uzupełniane do ilości z szablonu. Ilość
+  ponad limit gry jest obcinana z `item_quantity_trimmed`.
+- `ReplaceItems` usuwa też to, czego szablon nie wymienia. Dotyczy tylko
+  pojemnika, którego układ jest w szablonie. Przedmioty kluczowe, butelki oraz
+  narzędzia wielorazowe, zadaniowe i wieloosobowe zawsze zostają, podobnie jak
+  rekordy nieznane SaveForge. Bez `items.allCategories` czyszczone są tylko
+  kategorie obecne w szablonie, bo starsze eksporty pomijały pozostałe.
+- Z kilku identycznych sztuk zostaje ta założona. Miejsce, którego przedmiot
+  usunięto, jest opróżniane i zgłaszane jako `equipped_item_removed`. Popiół ducha
+  ze zmienionym poziomem wraca do swojego szybkiego miejsca lub sakwy, a zapamiętane
+  zaklęcie zostaje, chyba że szablon zawiera zaklęcia.
+- Ekwipunek jest najpierw dopasowywany do dokładnego wariantu. Talizman noszony w
+  miejscu pominiętym przez szablon przechodzi do miejsca, które szablon wskazuje.
+- Układ ustawia kolejność zdobycia (`core.OrderRecords`). Fizyczne wiersze się
+  nie przesuwają, bo wskazują na nie powiązania ekwipunku w grze.
+- Memory Stones i Talisman Pouches wynikają z pól profilu i nie są dodawane jako
+  przedmioty. Talizmany i zaklęcia ponad liczbę miejsc postaci są pomijane z
+  ostrzeżeniem.
+- Statystyki bez poziomu w szablonie ustawiają też pasujący do nich poziom.
+
+Sprawdzone offline w Elden Ring 1.17.2 na PC: szablon całej postaci (1478
+rekordów), założonego buildu i samej skrzyni wczytano do dwóch postaci niskiego
+poziomu i otwarto w grze. Kolejność, ekwipunek, zaklęcia, szybkie miejsca i
+skrzynia zgadzały się z szablonem, a save zapisany przez grę dla celu całej
+postaci miał te same rekordy w tej samej kolejności. Zapis do save'ów PS4
+sprawdzają lokalne testy na kopiach prawdziwych plików, bez konsoli.
 
 ---
 

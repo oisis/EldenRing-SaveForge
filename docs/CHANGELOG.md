@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### feat(templates): share a whole character or any part of it
+
+The Create window starts from four choices: whole character, inventory, storage
+or equipped build. A template now holds every item category with its order,
+equipment, spells, Quick Items, the Pouch and the Wondrous Physick mixture.
+Before, most categories were dropped without a message (one level 129 character
+kept 713 of 1570 items), and equipment could not be exported together with items.
+
+Applying writes the template straight to the character as one undo step. It no
+longer needs an open Sort Order session and a separate save there, and only
+unsaved Sort Order changes block it. Items are added to what the character has,
+or they replace the inventory and storage the template describes. Key items,
+flasks and reusable tools always stay.
+
+Templates from the Create window of earlier versions still work. They left most
+item categories out, so replacing with one removes only the kinds of items it
+contains. A template made in 1.9.0 may not open in an older version of SaveForge.
+
+### fix(templates): keep duplicates, quantities and the level
+
+Applying a template skipped a second identical weapon, ignored quantities and
+could equip only items the target already owned. Each copy is added now, stacks
+are filled to the template's quantity up to the game's limit, and equipment uses
+the items added in the same step. A weapon is matched by its exact upgrade,
+affinity and Ash of War before any other copy is considered. A template with attributes but no level left
+the old level in place. The level now follows the attributes.
+
 ### fix(inventory): keep equipped items in place when the inventory changes
 
 Saving from Sort Order or Game Items rewrote the whole inventory table, so
@@ -121,6 +148,7 @@ The file is now written unencrypted, the way the game stores it.
 - An existing destination file is backed up first.
 - The conversion clears the Shadow of the Erdtree entry flag, so a character
   also loads on an account without the DLC.
+- PC to PS4 has not been tested on a console yet. Keep the original save.
 
 ### fix(save): refuse a truncated PC save
 

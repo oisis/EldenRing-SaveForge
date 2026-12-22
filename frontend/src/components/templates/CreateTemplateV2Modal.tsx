@@ -31,6 +31,7 @@ const PROFILE_TEMPLATE_FIELDS = [
     { key: 'scadutreeBlessing', label: 'Scadutree Blessing' },
     { key: 'shadowRealmBlessing', label: 'Shadow Realm Blessing' },
     { key: 'talismanSlots', label: 'Talisman Slots' },
+    { key: 'memoryStones', label: 'Memory Stones' },
 ] as const;
 
 const STATS_TEMPLATE_FIELDS = [
@@ -77,7 +78,66 @@ interface ContainerSelection {
 interface LoadoutSelection {
     equipment?: boolean;
     spells?: boolean;
+    quickSlots?: boolean;
 }
+
+// ItemScope narrows which items the template carries. The values mirror
+// templateItemScope* in internal/application/app_templates_v2_source.go.
+type ItemScope = 'all' | 'inventory' | 'storage' | 'equipped';
+
+const ITEM_SCOPES: ReadonlyArray<{ key: ItemScope; label: string }> = [
+    { key: 'all', label: 'Inventory and storage' },
+    { key: 'inventory', label: 'Inventory only' },
+    { key: 'storage', label: 'Storage only' },
+    { key: 'equipped', label: 'Equipped items only' },
+];
+
+const scopeHasInventoryOrder = (scope: ItemScope) => scope === 'all' || scope === 'inventory';
+const scopeHasStorageOrder = (scope: ItemScope) => scope === 'all' || scope === 'storage';
+
+// PRESETS fill the checkboxes below for the common ways to share a build. They
+// leave the character name out, because applying it would rename the target.
+const PRESETS = [
+    {
+        key: 'character',
+        label: 'Whole character',
+        hint: 'Profile, stats, every item with its order, equipment, spells and quick slots',
+        character: true,
+        scope: 'all',
+        loadout: true,
+    },
+    {
+        key: 'inventory',
+        label: 'Inventory',
+        hint: 'Every item carried, with its order',
+        character: false,
+        scope: 'inventory',
+        loadout: false,
+    },
+    {
+        key: 'storage',
+        label: 'Storage',
+        hint: 'Every item in the chest, with its order',
+        character: false,
+        scope: 'storage',
+        loadout: false,
+    },
+    {
+        key: 'build',
+        label: 'Equipped build',
+        hint: 'Stats plus only the items in use: equipment, spells, quick slots',
+        character: false,
+        scope: 'equipped',
+        loadout: true,
+    },
+] as const satisfies ReadonlyArray<{
+    key: string;
+    label: string;
+    hint: string;
+    character: boolean;
+    scope: ItemScope;
+    loadout: boolean;
+}>;
 
 export function buildSelectionJSON(
     profile: SelectionMap<ProfileFieldKey>,
@@ -107,6 +167,7 @@ export function buildSelectionJSON(
     }
     if (loadout.equipment === true) out.equipment = true;
     if (loadout.spells === true) out.spells = true;
+    if (loadout.quickSlots === true) out.quickSlots = true;
     return JSON.stringify(out);
 }
 
@@ -129,6 +190,9 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
     const [includeStorageLayout, setIncludeStorageLayout] = useState(false);
     const [includeEquipment, setIncludeEquipment] = useState(false);
     const [includeSpells, setIncludeSpells] = useState(false);
+    const [includeQuickSlots, setIncludeQuickSlots] = useState(false);
+    const [itemScope, setItemScope] = useState<ItemScope>('all');
+    const [skipKeyItems, setSkipKeyItems] = useState(false);
     const [previewing, setPreviewing] = useState(false);
     const [savingToLibrary, setSavingToLibrary] = useState(false);
     const [previewReport, setPreviewReport] = useState<templates.ImportPreviewReport | null>(null);
@@ -153,8 +217,10 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
         [statsSelection],
     );
     const canPreview =
-        (hasAnyProfile || hasAnyStats || includeItems || includeEquipment || includeSpells) &&
+        (hasAnyProfile || hasAnyStats || includeItems || includeEquipment || includeSpells || includeQuickSlots) &&
         !previewing;
+    const inventoryOrderAvailable = includeItems && scopeHasInventoryOrder(itemScope);
+    const storageOrderAvailable = includeItems && scopeHasStorageOrder(itemScope);
 
     const selectAllProfile = useCallback(() => {
         const next: SelectionMap<ProfileFieldKey> = {};
@@ -169,24 +235,42 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
     }, []);
     const clearStats = useCallback(() => setStatsSelection({}), []);
 
+    const applyPreset = (preset: (typeof PRESETS)[number]) => {
+        if (preset.character) {
+            selectAllProfile();
+            setProfileSelection(prev => ({ ...prev, name: false }));
+        } else {
+            clearProfile();
+        }
+        if (preset.character || preset.loadout) selectAllStats();
+        else clearStats();
+        setIncludeItems(true);
+        setItemScope(preset.scope);
+        setIncludeInventoryLayout(scopeHasInventoryOrder(preset.scope));
+        setIncludeStorageLayout(scopeHasStorageOrder(preset.scope));
+        setIncludeEquipment(preset.loadout);
+        setIncludeSpells(preset.loadout);
+        setIncludeQuickSlots(preset.loadout);
+    };
+
     const onPreview = useCallback(async () => {
-        if (!hasAnyProfile && !hasAnyStats && !includeItems && !includeEquipment && !includeSpells)
-            return;
+        if (!canPreview) return;
         const selectionJSON = buildSelectionJSON(
             profileSelection,
             statsSelection,
             {
                 items: includeItems,
-                inventoryLayout: includeItems && includeInventoryLayout,
-                storageLayout: includeItems && includeStorageLayout,
+                inventoryLayout: inventoryOrderAvailable && includeInventoryLayout,
+                storageLayout: storageOrderAvailable && includeStorageLayout,
             },
-            { equipment: includeEquipment, spells: includeSpells },
+            { equipment: includeEquipment, spells: includeSpells, quickSlots: includeQuickSlots },
         );
         const opts = main.BuildTemplateV2ExportOptions.createFrom({
             name,
             description,
             author,
             tags: parseTags(tagsText),
+            ...(includeItems && { itemScope, skipKeyItems }),
         });
         setPreviewing(true);
         try {
@@ -200,13 +284,17 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
         }
     }, [
         charIndex,
-        hasAnyProfile,
-        hasAnyStats,
+        canPreview,
         includeItems,
+        inventoryOrderAvailable,
+        storageOrderAvailable,
         includeInventoryLayout,
         includeStorageLayout,
         includeEquipment,
         includeSpells,
+        includeQuickSlots,
+        itemScope,
+        skipKeyItems,
         profileSelection,
         statsSelection,
         name,
@@ -251,13 +339,32 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
                 <div className="px-4 py-3 border-b border-border/60">
                     <h2 className="text-sm font-black uppercase tracking-wider">Create Build Template</h2>
                     <p className="mt-1 text-[11px] text-muted-foreground">
-                        Pick the profile, stat, and container sections to capture from the current character.
-                        Schema v2 templates carry only the fields you check. Items and layout sections apply
-                        back into a character through the Sort Order workspace — open it before applying.
+                        Pick a preset or tick the parts you want to share. The template carries only what is
+                        ticked, taken from the current character.
                     </p>
                 </div>
 
                 <div className="px-4 py-3 space-y-4 overflow-y-auto text-[12px]">
+                    <section aria-label="Presets" className="space-y-2">
+                        <h3 className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Presets
+                        </h3>
+                        <div className="grid grid-cols-2 gap-2">
+                            {PRESETS.map(preset => (
+                                <button
+                                    key={preset.key}
+                                    type="button"
+                                    data-testid={`create-template-v2-preset-${preset.key}`}
+                                    onClick={() => applyPreset(preset)}
+                                    className="rounded border border-border/60 bg-background/40 px-3 py-2 text-left hover:bg-muted/40 transition-all"
+                                >
+                                    <span className="block text-[12px] font-bold">{preset.label}</span>
+                                    <span className="block text-[10px] text-muted-foreground">{preset.hint}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </section>
+
                     <section aria-label="Metadata" className="space-y-2">
                         <h3 className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                             Metadata
@@ -331,99 +438,67 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
                         onClear={clearStats}
                     />
 
-                    <section aria-label="Containers" className="space-y-2">
-                        <div className="flex items-center justify-between">
-                            <h3 className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                                Containers
-                            </h3>
-                            <span
-                                data-testid="create-template-v2-containers-session-note"
-                                className="text-[10px] uppercase tracking-wider text-warning-foreground"
-                            >
-                                Needs workspace
-                            </span>
-                        </div>
-                        <p className="text-[10px] text-muted-foreground">
-                            Items apply as add-missing and layout as reorder-only. Both require an open Sort
-                            Order workspace for the target character; they cannot be applied while the workspace
-                            is closed.
+                    <section aria-label="Items" className="space-y-2">
+                        <h3 className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Items
+                        </h3>
+                        <p
+                            data-testid="create-template-v2-containers-session-note"
+                            className="text-[10px] text-muted-foreground"
+                        >
+                            Unsaved changes in the Sort Order workspace are not included.
                         </p>
-                        <ul className="grid grid-cols-1 gap-y-1">
-                            <li className="flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    id="create-template-v2-items"
-                                    data-testid="create-template-v2-items"
-                                    checked={includeItems}
-                                    disabled={includeEquipment}
-                                    onChange={e => {
-                                        const next = e.target.checked;
-                                        setIncludeItems(next);
-                                        if (!next) {
-                                            setIncludeInventoryLayout(false);
-                                            setIncludeStorageLayout(false);
-                                        }
-                                    }}
-                                />
-                                <label
-                                    htmlFor="create-template-v2-items"
-                                    className={`select-none ${includeEquipment ? 'cursor-not-allowed text-muted-foreground/60' : 'cursor-pointer'}`}
-                                    title={
-                                        includeEquipment
-                                            ? 'Disabled while Equipment is selected — Equipment applies against items already in the target inventory.'
-                                            : ''
-                                    }
+                        <CheckRow
+                            id="create-template-v2-items"
+                            label="Items (inventory + storage contents)"
+                            checked={includeItems}
+                            onChange={next => {
+                                setIncludeItems(next);
+                                if (!next) {
+                                    setIncludeInventoryLayout(false);
+                                    setIncludeStorageLayout(false);
+                                }
+                            }}
+                        />
+                        <div className="ml-6 space-y-1">
+                            <label className="flex items-center gap-2">
+                                <span className={includeItems ? '' : 'text-muted-foreground/60'}>Take items from</span>
+                                <select
+                                    data-testid="create-template-v2-item-scope"
+                                    value={itemScope}
+                                    disabled={!includeItems}
+                                    onChange={e => setItemScope(e.target.value as ItemScope)}
+                                    className="rounded border border-border/60 bg-background/40 px-2 py-1 text-[12px] disabled:opacity-40"
                                 >
-                                    Items (inventory + storage contents)
-                                </label>
-                            </li>
-                            <li className="flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    id="create-template-v2-inventory-layout"
-                                    data-testid="create-template-v2-inventory-layout"
-                                    checked={includeItems && includeInventoryLayout}
-                                    disabled={!includeItems || includeEquipment}
-                                    onChange={e => setIncludeInventoryLayout(e.target.checked)}
-                                />
-                                <label
-                                    htmlFor="create-template-v2-inventory-layout"
-                                    className={`select-none ${includeItems && !includeEquipment ? 'cursor-pointer' : 'cursor-not-allowed text-muted-foreground/60'}`}
-                                    title={
-                                        includeEquipment
-                                            ? 'Disabled while Equipment is selected.'
-                                            : includeItems
-                                              ? ''
-                                              : 'Select Items first — layout entries reference item IDs.'
-                                    }
-                                >
-                                    Inventory layout (requires items)
-                                </label>
-                            </li>
-                            <li className="flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    id="create-template-v2-storage-layout"
-                                    data-testid="create-template-v2-storage-layout"
-                                    checked={includeItems && includeStorageLayout}
-                                    disabled={!includeItems || includeEquipment}
-                                    onChange={e => setIncludeStorageLayout(e.target.checked)}
-                                />
-                                <label
-                                    htmlFor="create-template-v2-storage-layout"
-                                    className={`select-none ${includeItems && !includeEquipment ? 'cursor-pointer' : 'cursor-not-allowed text-muted-foreground/60'}`}
-                                    title={
-                                        includeEquipment
-                                            ? 'Disabled while Equipment is selected.'
-                                            : includeItems
-                                              ? ''
-                                              : 'Select Items first — layout entries reference item IDs.'
-                                    }
-                                >
-                                    Storage layout (requires items)
-                                </label>
-                            </li>
-                        </ul>
+                                    {ITEM_SCOPES.map(scope => (
+                                        <option key={scope.key} value={scope.key}>
+                                            {scope.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            <CheckRow
+                                id="create-template-v2-inventory-layout"
+                                label="Keep inventory order"
+                                checked={inventoryOrderAvailable && includeInventoryLayout}
+                                disabled={!inventoryOrderAvailable}
+                                onChange={setIncludeInventoryLayout}
+                            />
+                            <CheckRow
+                                id="create-template-v2-storage-layout"
+                                label="Keep storage order"
+                                checked={storageOrderAvailable && includeStorageLayout}
+                                disabled={!storageOrderAvailable}
+                                onChange={setIncludeStorageLayout}
+                            />
+                            <CheckRow
+                                id="create-template-v2-skip-key-items"
+                                label="Leave out key items (cookbooks, maps, bell bearings, quest items)"
+                                checked={includeItems && skipKeyItems}
+                                disabled={!includeItems}
+                                onChange={setSkipKeyItems}
+                            />
+                        </div>
                     </section>
 
                     <section aria-label="Loadout" className="space-y-2">
@@ -431,69 +506,36 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
                             Loadout
                         </h3>
                         <p className="text-[10px] text-muted-foreground">
-                            Captures the full loadout: every weapon, ammo, and armor slot, the talisman
-                            slots the source currently has unlocked, and up to 10 spell slots (12 while
-                            Moon of Nokstella is equipped). Empty slots are stored as explicit clears,
-                            so applying a loadout template also removes gear/spells from slots the source
-                            leaves empty.
-                            Equipment applies against items already in the target's inventory.
+                            Empty equipment, spell and quick slots are stored too, so applying the template
+                            clears them on the target.
                         </p>
-                        {includeEquipment && (
+                        {includeEquipment && !includeItems && (
                             <p
                                 data-testid="create-template-v2-equipment-note"
                                 className="text-[10px] text-warning-foreground"
                             >
-                                Equipment is exclusive with Items / Inventory / Storage layout: those
-                                sections are disabled. The equipped items must already exist in the
-                                target character's inventory when the template is applied.
+                                Without Items, the target must already own the equipped items. Tick Items and
+                                take “Equipped items only” to add them.
                             </p>
                         )}
-                        <ul className="grid grid-cols-1 gap-y-1">
-                            <li className="flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    id="create-template-v2-equipment"
-                                    data-testid="create-template-v2-equipment"
-                                    checked={includeEquipment}
-                                    disabled={includeItems || includeInventoryLayout || includeStorageLayout}
-                                    onChange={e => {
-                                        const next = e.target.checked;
-                                        setIncludeEquipment(next);
-                                        if (next) {
-                                            setIncludeItems(false);
-                                            setIncludeInventoryLayout(false);
-                                            setIncludeStorageLayout(false);
-                                        }
-                                    }}
-                                />
-                                <label
-                                    htmlFor="create-template-v2-equipment"
-                                    className={`select-none ${includeItems ? 'cursor-not-allowed text-muted-foreground/60' : 'cursor-pointer'}`}
-                                    title={
-                                        includeItems
-                                            ? 'Disabled while Items / layout is selected — Equipment cannot add items, only equip ones already present.'
-                                            : ''
-                                    }
-                                >
-                                    Equipment loadout (weapons, ammo, armor, talismans)
-                                </label>
-                            </li>
-                            <li className="flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    id="create-template-v2-spells"
-                                    data-testid="create-template-v2-spells"
-                                    checked={includeSpells}
-                                    onChange={e => setIncludeSpells(e.target.checked)}
-                                />
-                                <label
-                                    htmlFor="create-template-v2-spells"
-                                    className="cursor-pointer select-none"
-                                >
-                                    Equipped spells (10 slots, or 12 with Moon of Nokstella)
-                                </label>
-                            </li>
-                        </ul>
+                        <CheckRow
+                            id="create-template-v2-equipment"
+                            label="Equipment loadout (weapons, ammo, armor, talismans)"
+                            checked={includeEquipment}
+                            onChange={setIncludeEquipment}
+                        />
+                        <CheckRow
+                            id="create-template-v2-spells"
+                            label="Equipped spells (10 slots, or 12 with Moon of Nokstella)"
+                            checked={includeSpells}
+                            onChange={setIncludeSpells}
+                        />
+                        <CheckRow
+                            id="create-template-v2-quick-slots"
+                            label="Quick items, pouch and Physick mixture"
+                            checked={includeQuickSlots}
+                            onChange={setIncludeQuickSlots}
+                        />
                     </section>
                 </div>
 
@@ -531,6 +573,39 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
                     savingToLibrary={savingToLibrary}
                 />
             )}
+        </div>
+    );
+}
+
+function CheckRow({
+    id,
+    label,
+    checked,
+    disabled = false,
+    onChange,
+}: {
+    id: string;
+    label: string;
+    checked: boolean;
+    disabled?: boolean;
+    onChange: (checked: boolean) => void;
+}) {
+    return (
+        <div className="flex items-center gap-2">
+            <input
+                type="checkbox"
+                id={id}
+                data-testid={id}
+                checked={checked}
+                disabled={disabled}
+                onChange={e => onChange(e.target.checked)}
+            />
+            <label
+                htmlFor={id}
+                className={`select-none ${disabled ? 'cursor-not-allowed text-muted-foreground/60' : 'cursor-pointer'}`}
+            >
+                {label}
+            </label>
         </div>
     );
 }

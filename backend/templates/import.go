@@ -16,6 +16,9 @@ import (
 // passed through but do not change behavior yet.
 type ImportPreviewOptions struct {
 	Mode string `json:"mode,omitempty"`
+	// DirectApply describes an apply that writes items and equipment in one
+	// pass. Equipment may then be combined with items and layouts.
+	DirectApply bool `json:"directApply,omitempty"`
 }
 
 // ImportPreviewReport is the dry-run diff. Phase C is read-only; this
@@ -114,6 +117,10 @@ type ImportPreviewSummary struct {
 	ItemsEntries         int `json:"itemsEntries,omitempty"`
 	InventoryLayoutCount int `json:"inventoryLayoutCount,omitempty"`
 	StorageLayoutCount   int `json:"storageLayoutCount,omitempty"`
+
+	// QuickSlotsCount is the number of occupied Quick Item, Pouch and Physick
+	// slots in sections.quickSlots.
+	QuickSlotsCount int `json:"quickSlotsCount,omitempty"`
 }
 
 // Issue codes — stable strings. UI surfaces and tests assert on these.
@@ -258,6 +265,17 @@ const (
 	IssueCodeLayoutEntryAmbiguous      = "layout_entry_ambiguous"
 	IssueCodeLayoutSparseNormalized    = "layout_sparse_normalized"
 	IssueCodeLayoutExtraItemsPreserved = "layout_extra_items_preserved"
+
+	// Direct apply and export warnings. Each one names a single entry that was
+	// left out or changed; the rest of the template still applies.
+	IssueCodeItemFlaggedSkipped   = "item_flagged_skipped"
+	IssueCodeItemNotApplied       = "item_not_applied"
+	IssueCodeItemQuantityTrimmed  = "item_quantity_trimmed"
+	IssueCodeQuickSlotItemMissing = "quick_slot_item_missing"
+	// IssueCodeEquippedItemRemoved — a replace removed an equipped item the
+	// template does not list, so its slot is empty.
+	IssueCodeEquippedItemRemoved = "equipped_item_removed"
+	IssueCodeExportItemSkipped   = "export_item_skipped"
 )
 
 // ashCategory is the DB tag for an Ash of War item. Used to detect
@@ -396,6 +414,7 @@ func PreviewBuildTemplateImport(tpl *BuildTemplate, opts ImportPreviewOptions) I
 	rep.Summary.StatFieldValues = statFieldValues(tpl.Sections.Stats)
 	rep.Summary.EquipmentSlotsPresent = equipmentSlotsPresent(tpl.Sections.Equipment)
 	rep.Summary.SpellSlotsPresent = spellSlotsPresent(tpl.Sections.Spells)
+	rep.Summary.QuickSlotsCount = quickSlotsPresent(tpl.Sections.QuickSlots)
 	if tpl.Sections.Items != nil {
 		rep.Summary.ItemsEntries = len(tpl.Sections.Items.Entries)
 	}
@@ -413,7 +432,7 @@ func PreviewBuildTemplateImport(tpl *BuildTemplate, opts ImportPreviewOptions) I
 	// of the JSON endpoint that bypass the preview. The conflicting family
 	// is inventory.workspace / items / inventoryLayout / storageLayout —
 	// see EquipmentInventoryConflicts.
-	if conflicts := EquipmentInventoryConflicts(tpl.Selection); len(conflicts) > 0 {
+	if conflicts := EquipmentInventoryConflicts(tpl.Selection); !opts.DirectApply && len(conflicts) > 0 {
 		rep.Errors = append(rep.Errors, ImportPreviewIssue{
 			Severity: "error",
 			Code:     IssueCodeEquipmentInventoryComboUnsupported,
@@ -739,6 +758,9 @@ func selectedSectionsForTemplate(tpl *BuildTemplate) []string {
 	if tpl.Selection.StorageLayout.HasAny() {
 		out = append(out, "storageLayout")
 	}
+	if tpl.Selection.QuickSlots.HasAny() {
+		out = append(out, "quickSlots")
+	}
 	return out
 }
 
@@ -794,6 +816,9 @@ func profileFieldsPresent(p *ProfileSection) []string {
 	}
 	if p.Level != nil {
 		out = append(out, "level")
+	}
+	if p.MemoryStones != nil {
+		out = append(out, "memoryStones")
 	}
 	if p.Name != nil {
 		out = append(out, "name")
@@ -888,6 +913,9 @@ func profileFieldValues(p *ProfileSection) []FieldValue {
 	}
 	if p.TalismanSlots != nil {
 		out = append(out, FieldValue{"talismanSlots", strconv.FormatUint(uint64(*p.TalismanSlots), 10)})
+	}
+	if p.MemoryStones != nil {
+		out = append(out, FieldValue{"memoryStones", strconv.FormatUint(uint64(*p.MemoryStones), 10)})
 	}
 	return out
 }

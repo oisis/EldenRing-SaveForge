@@ -178,6 +178,8 @@ export namespace application {
 	    weaponLevelOverride?: WeaponLevelOverride;
 	    deriveLevelFromStats?: boolean;
 	    classOverride?: ClassOverride;
+	    direct?: boolean;
+	    replaceItems?: boolean;
 
 	    static createFrom(source: any = {}) {
 	        return new ApplyTemplateV2Options(source);
@@ -190,6 +192,8 @@ export namespace application {
 	        this.weaponLevelOverride = this.convertValues(source["weaponLevelOverride"], WeaponLevelOverride);
 	        this.deriveLevelFromStats = source["deriveLevelFromStats"];
 	        this.classOverride = this.convertValues(source["classOverride"], ClassOverride);
+	        this.direct = source["direct"];
+	        this.replaceItems = source["replaceItems"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -219,6 +223,7 @@ export namespace application {
 	    character?: vm.CharacterViewModel;
 	    inventoryItemsApplied: number;
 	    storageItemsApplied: number;
+	    itemsRemoved: number;
 	    workspace?: editor.InventoryWorkspaceSnapshot;
 	    equipmentSlotsApplied: number;
 	    spellSlotsApplied: number;
@@ -243,6 +248,7 @@ export namespace application {
 	        this.character = this.convertValues(source["character"], vm.CharacterViewModel);
 	        this.inventoryItemsApplied = source["inventoryItemsApplied"];
 	        this.storageItemsApplied = source["storageItemsApplied"];
+	        this.itemsRemoved = source["itemsRemoved"];
 	        this.workspace = this.convertValues(source["workspace"], editor.InventoryWorkspaceSnapshot);
 	        this.equipmentSlotsApplied = source["equipmentSlotsApplied"];
 	        this.spellSlotsApplied = source["spellSlotsApplied"];
@@ -335,6 +341,8 @@ export namespace application {
 	    description: string;
 	    author: string;
 	    tags: string[];
+	    itemScope?: string;
+	    skipKeyItems?: boolean;
 
 	    static createFrom(source: any = {}) {
 	        return new BuildTemplateV2ExportOptions(source);
@@ -346,6 +354,8 @@ export namespace application {
 	        this.description = source["description"];
 	        this.author = source["author"];
 	        this.tags = source["tags"];
+	        this.itemScope = source["itemScope"];
+	        this.skipKeyItems = source["skipKeyItems"];
 	    }
 	}
 	export class BuiltinCharacterPresetInfo {
@@ -2975,6 +2985,7 @@ export namespace templates {
 	    itemsEntries?: number;
 	    inventoryLayoutCount?: number;
 	    storageLayoutCount?: number;
+	    quickSlotsCount?: number;
 
 	    static createFrom(source: any = {}) {
 	        return new ImportPreviewSummary(source);
@@ -3000,6 +3011,7 @@ export namespace templates {
 	        this.itemsEntries = source["itemsEntries"];
 	        this.inventoryLayoutCount = source["inventoryLayoutCount"];
 	        this.storageLayoutCount = source["storageLayoutCount"];
+	        this.quickSlotsCount = source["quickSlotsCount"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

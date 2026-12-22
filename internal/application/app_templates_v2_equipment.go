@@ -383,6 +383,11 @@ func resolveEquipmentWritesFromItems(items []editor.EditableItem, ammo []ammoCan
 	// One physical weapon can fill only one hand slot. Talismans keep the core
 	// writer's own duplicate rule.
 	usedWeapons := map[uint32]bool{}
+	exactWeapons := exactEquipmentMatches(items, sel, sec)
+	reserved := map[uint32]bool{}
+	for _, match := range exactWeapons {
+		reserved[match.handle] = true
+	}
 
 	for _, slotKey := range templates.EquipmentSlotOrder {
 		if !sel.Selected(slotKey) {
@@ -438,7 +443,11 @@ func resolveEquipmentWritesFromItems(items []editor.EditableItem, ammo []ammoCan
 		if equipmentSlotEquipClass(slotKey) == classAmmo {
 			handle, ambiguous, found = lookupAmmoHandle(ammo, ref.BaseItemID)
 		} else {
-			handle, ambiguous, found = lookupEquipmentHandle(items, ref, usedWeapons)
+			if exact, ok := exactWeapons[slotKey]; ok {
+				handle, ambiguous, found = exact.handle, exact.ambiguous, true
+			} else {
+				handle, ambiguous, found = lookupEquipmentHandle(items, ref, mergeHandles(usedWeapons, reserved))
+			}
 		}
 		if !found {
 			message := fmt.Sprintf("equipment.%s: baseItemID 0x%08X is not in inventory; slot skipped", slotKey, ref.BaseItemID)
@@ -472,6 +481,63 @@ func resolveEquipmentWritesFromItems(items []editor.EditableItem, ammo []ammoCan
 		writes = append(writes, core.EquipmentWrite{Slot: kind, Handle: handle})
 	}
 	return writes, warnings, nil
+}
+
+type exactEquipmentMatch struct {
+	handle    uint32
+	ambiguous bool // more than one free copy fits
+}
+
+// exactEquipmentMatches gives every selected weapon, armor and talisman slot the
+// item that is exactly what its ref describes, where the inventory has one. A ref
+// that leaves the affinity or Ash of War out describes an item without them; the
+// looser lookup, which accepts any, is for the slots this map lacks. Doing all
+// slots first keeps a loose match from taking the item another slot names.
+func exactEquipmentMatches(items []editor.EditableItem, sel *templates.SectionSelection, sec *templates.EquipmentSection) map[string]exactEquipmentMatch {
+	out := map[string]exactEquipmentMatch{}
+	used := map[uint32]bool{}
+	for _, slotKey := range templates.EquipmentSlotOrder {
+		ref := templates.EquipmentSlotRef(sec, slotKey)
+		if !sel.Selected(slotKey) || ref == nil || ref.BaseItemID == 0 || equipmentSlotEquipClass(slotKey) == classAmmo {
+			continue
+		}
+		var winner uint32
+		matches := 0
+		for i := range items {
+			it := &items[i]
+			if it.BaseItemID != ref.BaseItemID || used[it.OriginalHandle] {
+				continue
+			}
+			own := itemToEquipmentRef(it)
+			sameLevel := ref.Upgrade == nil || it.CurrentUpgrade == *ref.Upgrade
+			sameAoW := (ref.AoWItemID == nil) == (own.AoWItemID == nil) && (ref.AoWItemID == nil || *ref.AoWItemID == *own.AoWItemID)
+			if !sameLevel || !sameAoW || own.InfusionName != ref.InfusionName {
+				continue
+			}
+			if matches++; matches == 1 {
+				winner = it.OriginalHandle
+			}
+		}
+		if matches == 0 {
+			continue
+		}
+		out[slotKey] = exactEquipmentMatch{handle: winner, ambiguous: matches > 1}
+		if equipmentSlotEquipClass(slotKey) == classHandArmament {
+			used[winner] = true
+		}
+	}
+	return out
+}
+
+func mergeHandles(a, b map[uint32]bool) map[uint32]bool {
+	out := make(map[uint32]bool, len(a)+len(b))
+	for h := range a {
+		out[h] = true
+	}
+	for h := range b {
+		out[h] = true
+	}
+	return out
 }
 
 // lookupEquipmentHandle returns (handle, ambiguous, found) for the

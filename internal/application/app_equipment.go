@@ -606,6 +606,14 @@ func (a *App) SaveEquipment(charIdx int, changes []EquipmentChange) error {
 	return nil
 }
 
+// isQuickPouchEligible reports whether an item may sit in a Quick Item or Pouch
+// slot. The filled Physick flask (0x400000FA) has no category of its own; its
+// "tools" metadata lives under the canonical empty variant (0x400000FB).
+func isQuickPouchEligible(itemID uint32) bool {
+	item := db.GetItemData(db.WondrousPhysickDisplayID(itemID))
+	return item.Category == "tools" || item.Category == "ashes"
+}
+
 // SaveQuickPouchItems applies one atomic Quick Item / Pouch batch in memory.
 // The normal Save/Save As action remains responsible for writing the .sl2 file.
 func (a *App) SaveQuickPouchItems(charIdx int, changes []QuickPouchChange) error {
@@ -628,12 +636,7 @@ func (a *App) SaveQuickPouchItems(charIdx int, changes []QuickPouchChange) error
 	for i, change := range changes {
 		if change.Handle != 0 {
 			itemID := db.HandleToItemID(change.Handle)
-			// The filled Physick flask (0x400000FA) has no category of its own;
-			// its "tools" metadata lives under the canonical empty variant
-			// (0x400000FB). Resolve eligibility via the display ID while leaving
-			// the raw handle untouched for the writer.
-			item := db.GetItemData(db.WondrousPhysickDisplayID(itemID))
-			if item.Category != "tools" && item.Category != "ashes" {
+			if !isQuickPouchEligible(itemID) {
 				return fmt.Errorf("SaveQuickPouchItems[%d]: item 0x%08X is not eligible for Quick Items or Pouch", i, itemID)
 			}
 		}

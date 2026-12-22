@@ -48,6 +48,7 @@ const (
 	MaxProfileScadutreeBlessing   = 20
 	MaxProfileShadowRealmBlessing = 10
 	MaxProfileTalismanSlots       = 3
+	MaxProfileMemoryStones        = 8
 	MaxProfileNameUTF16Units      = 16
 	MinStatValue                  = 1
 	MaxStatValue                  = 99
@@ -129,6 +130,7 @@ type TemplateSections struct {
 	Items              *ItemsSection              `json:"items,omitempty" yaml:"items,omitempty"`
 	InventoryLayout    *InventoryLayoutSection    `json:"inventoryLayout,omitempty" yaml:"inventoryLayout,omitempty"`
 	StorageLayout      *StorageLayoutSection      `json:"storageLayout,omitempty" yaml:"storageLayout,omitempty"`
+	QuickSlots         *QuickSlotsSection         `json:"quickSlots,omitempty" yaml:"quickSlots,omitempty"`
 }
 
 // InventoryWorkspaceSection is the v1 payload — items from the
@@ -180,6 +182,7 @@ type ProfileSection struct {
 	ScadutreeBlessing   *uint8  `json:"scadutreeBlessing,omitempty" yaml:"scadutreeBlessing,omitempty"`
 	ShadowRealmBlessing *uint8  `json:"shadowRealmBlessing,omitempty" yaml:"shadowRealmBlessing,omitempty"`
 	TalismanSlots       *uint8  `json:"talismanSlots,omitempty" yaml:"talismanSlots,omitempty"`
+	MemoryStones        *uint32 `json:"memoryStones,omitempty" yaml:"memoryStones,omitempty"`
 }
 
 // StatsSection carries the 8 character stats. Optional pointer fields
@@ -228,7 +231,7 @@ type StatsSection struct {
 //     ProfileSection's future Great Rune field — never via WriteEquipment)
 //   - unk0x2C / unk0x40 (slots 11, 16 — unknown semantics)
 //   - EquippedSpells 14-slot loadout (Phase 7d)
-//   - Quick items / pouch slots (no current write API)
+//   - Quick items / pouch slots (see QuickSlotsSection)
 type EquipmentSection struct {
 	WeaponLeftHand1  *EquipmentItemRef `json:"weaponLeftHand1,omitempty" yaml:"weaponLeftHand1,omitempty"`
 	WeaponRightHand1 *EquipmentItemRef `json:"weaponRightHand1,omitempty" yaml:"weaponRightHand1,omitempty"`
@@ -293,6 +296,7 @@ type TemplateSelection struct {
 	Items              *SectionSelection `json:"items,omitempty" yaml:"items,omitempty"`
 	InventoryLayout    *SectionSelection `json:"inventoryLayout,omitempty" yaml:"inventoryLayout,omitempty"`
 	StorageLayout      *SectionSelection `json:"storageLayout,omitempty" yaml:"storageLayout,omitempty"`
+	QuickSlots         *SectionSelection `json:"quickSlots,omitempty" yaml:"quickSlots,omitempty"`
 }
 
 // SectionSelection is a per-section toggle that accepts either a
@@ -351,7 +355,8 @@ func (t *TemplateSelection) HasAnySelected() bool {
 		t.Spells.HasAny() ||
 		t.Items.HasAny() ||
 		t.InventoryLayout.HasAny() ||
-		t.StorageLayout.HasAny()
+		t.StorageLayout.HasAny() ||
+		t.QuickSlots.HasAny()
 }
 
 // UnmarshalJSON accepts either a JSON boolean (shortcut) or a JSON
@@ -431,6 +436,7 @@ var profileSelectionFields = map[string]bool{
 	"scadutreeBlessing":   true,
 	"shadowRealmBlessing": true,
 	"talismanSlots":       true,
+	"memoryStones":        true,
 }
 
 // statsSelectionFields enumerates the legal selection keys for the
@@ -559,6 +565,9 @@ func validateBuildTemplateV2(tpl *BuildTemplate) error {
 	if err := validateBooleanOnlySelection("selection.storageLayout", tpl.Selection.StorageLayout); err != nil {
 		return err
 	}
+	if err := validateBooleanOnlySelection("selection.quickSlots", tpl.Selection.QuickSlots); err != nil {
+		return err
+	}
 
 	if tpl.Selection.Profile.HasAny() && tpl.Sections.Profile == nil {
 		return fmt.Errorf("ValidateBuildTemplate: selection.profile is selected but sections.profile is missing")
@@ -583,6 +592,9 @@ func validateBuildTemplateV2(tpl *BuildTemplate) error {
 	}
 	if tpl.Selection.StorageLayout.HasAny() && tpl.Sections.StorageLayout == nil {
 		return fmt.Errorf("ValidateBuildTemplate: selection.storageLayout is selected but sections.storageLayout is missing")
+	}
+	if tpl.Selection.QuickSlots.HasAny() && tpl.Sections.QuickSlots == nil {
+		return fmt.Errorf("ValidateBuildTemplate: selection.quickSlots is selected but sections.quickSlots is missing")
 	}
 
 	if tpl.Sections.Profile != nil {
@@ -625,6 +637,11 @@ func validateBuildTemplateV2(tpl *BuildTemplate) error {
 	}
 	if tpl.Sections.StorageLayout != nil {
 		if err := validateLayoutSection("storageLayout.entries", tpl.Sections.StorageLayout.Entries, tpl.Sections.Items); err != nil {
+			return err
+		}
+	}
+	if tpl.Sections.QuickSlots != nil {
+		if err := validateQuickSlotsSection(tpl.Sections.QuickSlots); err != nil {
 			return err
 		}
 	}
@@ -709,6 +726,9 @@ func validateProfileSection(p *ProfileSection) error {
 	}
 	if p.TalismanSlots != nil && *p.TalismanSlots > MaxProfileTalismanSlots {
 		return fmt.Errorf("ValidateBuildTemplate: profile.talismanSlots=%d out of range [0, %d]", *p.TalismanSlots, MaxProfileTalismanSlots)
+	}
+	if p.MemoryStones != nil && *p.MemoryStones > MaxProfileMemoryStones {
+		return fmt.Errorf("ValidateBuildTemplate: profile.memoryStones=%d out of range [0, %d]", *p.MemoryStones, MaxProfileMemoryStones)
 	}
 	return nil
 }

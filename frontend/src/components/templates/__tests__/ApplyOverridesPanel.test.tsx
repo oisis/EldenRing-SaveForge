@@ -739,19 +739,25 @@ describe('ApplyOverridesModal — Phase 8D.2 items section', () => {
         ).not.toBeInTheDocument();
     });
 
-    it('shows the layout-ignored hint when items rides alongside inventoryLayout / storageLayout', () => {
+    it('offers replace when items rides alongside inventoryLayout / storageLayout', () => {
+        const onConfirm = vi.fn();
         render(
             <ApplyOverridesModal
                 sourceLabel="Library — Items + Layout"
                 canonicalJSON={itemsPlusLayoutCanonical()}
                 onCancel={() => {}}
-                onConfirm={() => {}}
+                onConfirm={onConfirm}
             />,
         );
         expect(screen.getByTestId('apply-overrides-items-mode')).toBeInTheDocument();
-        expect(
-            screen.getByTestId('apply-overrides-items-layout-ignored'),
-        ).toHaveTextContent(/layout sections will be ignored/i);
+        // The order is applied, so nothing may claim that it is ignored.
+        expect(screen.queryByTestId('apply-overrides-items-layout-ignored')).not.toBeInTheDocument();
+        expect(screen.queryByText(/layout sections will be ignored/i)).not.toBeInTheDocument();
+        expect(screen.getByTestId('items-apply-mode-add')).toBeChecked();
+        fireEvent.click(screen.getByTestId('items-apply-mode-replace'));
+        fireEvent.click(screen.getByTestId('apply-overrides-apply'));
+        expect(onConfirm).toHaveBeenCalledTimes(1);
+        expect(onConfirm.mock.calls[0].at(-1)).toBe(true);
     });
 
     it('does NOT render the items mode badge for profile/stats-only templates', () => {

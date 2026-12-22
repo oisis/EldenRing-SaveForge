@@ -509,7 +509,7 @@ Plik `.sl2` na PC jest normalnie zapisany jako plaintext BND4. Szyfrowanie AES-1
 
 - PS4: nigdy
 - Steam Deck: save jest plaintext `.sl2`
-- Konwersja PS4→PC: nasz edytor generuje losowy IV i szyfruje — to poprawne dla Windows Steam, ale niepotrzebne dla Steam Deck
+- Konwersja PS4→PC: zapis w postaci jawnego BND4, tak jak robi to gra
 
 ---
 

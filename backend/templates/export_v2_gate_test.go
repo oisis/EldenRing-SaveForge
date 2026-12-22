@@ -1,7 +1,6 @@
 package templates
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/oisis/EldenRing-SaveForge/backend/editor"
@@ -25,8 +24,8 @@ func gateItemsSource() *ItemsLayoutSource {
 // Equipment applies against items already present in the target inventory, so
 // it cannot be combined with the sections that add / reorder those items. The
 // builder rejects the combination even for a direct caller.
-func TestBuildV2Template_Gate_EquipmentWithItems_Rejected(t *testing.T) {
-	_, err := BuildV2Template(ExportV2Options{
+func TestBuildV2Template_Gate_EquipmentWithItems_Allowed(t *testing.T) {
+	tpl, err := BuildV2Template(ExportV2Options{
 		Now:         fixedNow(),
 		Equipment:   gateEquipmentSource(),
 		ItemsSource: gateItemsSource(),
@@ -35,38 +34,67 @@ func TestBuildV2Template_Gate_EquipmentWithItems_Rejected(t *testing.T) {
 			Items:     &SectionSelection{All: true},
 		},
 	})
-	if err == nil || !strings.Contains(err.Error(), "equipment cannot be combined") {
-		t.Errorf("expected equipment/items section-conflict error, got %v", err)
+	if err != nil {
+		t.Fatalf("equipment together with items must export: %v", err)
+	}
+	if tpl.Sections.Equipment == nil {
+		t.Error("equipment section missing")
+	}
+	if tpl.Sections.Items == nil {
+		t.Error("items section missing")
+	}
+	if err := ValidateBuildTemplate(tpl); err != nil {
+		t.Errorf("combined template is invalid: %v", err)
 	}
 }
 
-func TestBuildV2Template_Gate_EquipmentWithInventoryLayout_Rejected(t *testing.T) {
-	_, err := BuildV2Template(ExportV2Options{
+func TestBuildV2Template_Gate_EquipmentWithInventoryLayout_Allowed(t *testing.T) {
+	tpl, err := BuildV2Template(ExportV2Options{
 		Now:         fixedNow(),
 		Equipment:   gateEquipmentSource(),
 		ItemsSource: gateItemsSource(),
 		Selection: &TemplateSelection{
 			Equipment:       &SectionSelection{All: true},
+			Items:           &SectionSelection{All: true},
 			InventoryLayout: &SectionSelection{All: true},
 		},
 	})
-	if err == nil || !strings.Contains(err.Error(), "equipment cannot be combined") {
-		t.Errorf("expected equipment/inventoryLayout section-conflict error, got %v", err)
+	if err != nil {
+		t.Fatalf("equipment together with inventoryLayout must export: %v", err)
+	}
+	if tpl.Sections.Equipment == nil {
+		t.Error("equipment section missing")
+	}
+	if tpl.Sections.InventoryLayout == nil {
+		t.Error("inventoryLayout section missing")
+	}
+	if err := ValidateBuildTemplate(tpl); err != nil {
+		t.Errorf("combined template is invalid: %v", err)
 	}
 }
 
-func TestBuildV2Template_Gate_EquipmentWithStorageLayout_Rejected(t *testing.T) {
-	_, err := BuildV2Template(ExportV2Options{
+func TestBuildV2Template_Gate_EquipmentWithStorageLayout_Allowed(t *testing.T) {
+	tpl, err := BuildV2Template(ExportV2Options{
 		Now:         fixedNow(),
 		Equipment:   gateEquipmentSource(),
 		ItemsSource: gateItemsSource(),
 		Selection: &TemplateSelection{
 			Equipment:     &SectionSelection{All: true},
+			Items:         &SectionSelection{All: true},
 			StorageLayout: &SectionSelection{All: true},
 		},
 	})
-	if err == nil || !strings.Contains(err.Error(), "equipment cannot be combined") {
-		t.Errorf("expected equipment/storageLayout section-conflict error, got %v", err)
+	if err != nil {
+		t.Fatalf("equipment together with storageLayout must export: %v", err)
+	}
+	if tpl.Sections.Equipment == nil {
+		t.Error("equipment section missing")
+	}
+	if tpl.Sections.StorageLayout == nil {
+		t.Error("storageLayout section missing")
+	}
+	if err := ValidateBuildTemplate(tpl); err != nil {
+		t.Errorf("combined template is invalid: %v", err)
 	}
 }
 

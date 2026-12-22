@@ -1,7 +1,5 @@
 # Elden Ring SaveForge
 
-> **WARNING: This software is in early development and is NOT stable. It can corrupt your save files beyond recovery. Do NOT use it on your main account or primary save files. Always work on copies. You have been warned.**
-
 Desktop application for editing Elden Ring save files (`.sl2` / `memory.dat`). Built with [Wails v2](https://wails.io/) (Go backend + React/TypeScript frontend).
 
 ## Screenshots
@@ -32,7 +30,8 @@ Desktop application for editing Elden Ring save files (`.sl2` / `memory.dat`). B
 **Save file support**
 - PC (Steam `.sl2`) and PS4 (`memory.dat`) - read, edit, write
 - PC <-> PS4 format conversion
-- PC AES-128-CBC encryption/decryption support
+- Warning when a PC save has wrong checksums, which the game would reject; saving writes correct ones
+- AES-128-CBC encrypted PC saves can be read and written back
 - Automatic backups for save writes and an explicit backup gate before Chaos Mode
 - Preview mode for browsing appearance presets and the item database before loading a save
 
@@ -76,14 +75,16 @@ Desktop application for editing Elden Ring save files (`.sl2` / `memory.dat`). B
 
 **Templates**
 - Global Templates library for reusable build templates
-- Create templates from the currently loaded character
+- Create templates from the loaded character: the whole character, only the inventory, only the storage, or the equipped build
+- Templates keep item order, upgrades, affinities, Ashes of War, equipment, spells and quick slots
 - Preview, apply, rename, delete, rebuild library index, and export templates
 - Public YAML import from file or HTTPS URL with preview before saving or applying
-- Template apply paths for supported character, stats, inventory, equipment, spells, items, and layout sections, with warnings for skipped or unsupported entries
+- Apply to any character in one undoable step, either adding missing items or replacing the inventory and storage, with warnings for skipped entries
 
 **Tools**
-- Format conversion between PC and PS4 saves
+- Format conversion between PC and PS4 saves, with a Steam ID prompt for PS4 to PC
 - Deploy targets over SSH or local filesystem: upload, download, launch, close game, deploy-and-launch, close-and-download
+- SSH host key checking: the key is stored after the first login, and a changed key stops the connection until you accept it
 - Save Manager for configured deploy targets
 - Favorite item manager and in-app operation console
 - Theme, column visibility, Steam ID editing for PC saves, and debug-mode controls
@@ -92,7 +93,7 @@ Desktop application for editing Elden Ring save files (`.sl2` / `memory.dat`). B
 
 | Save Format | File | Encryption | Status |
 |---|---|---|---|
-| PC (Steam) | `ER0000.sl2` | AES-128-CBC | Supported |
+| PC (Steam) | `ER0000.sl2` | None, or AES-128-CBC | Supported |
 | PS4 | `memory.dat` | None | Supported |
 
 ## Building

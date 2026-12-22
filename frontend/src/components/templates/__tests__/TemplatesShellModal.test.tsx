@@ -37,6 +37,24 @@ import { TemplatesShellModal } from '../TemplatesShellModal';
 
 const mocks = App as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
+// The backend's answer while the open Sort Order workspace has unsaved changes.
+const refusedForUnsavedSortOrder = () => ({
+    preview: {
+        ok: false,
+        errors: [{ severity: 'error', code: 'structure_invalid', message: 'the Sort Order workspace has unsaved changes' }],
+        warnings: [],
+        summary: {},
+    },
+    applied: false,
+    charIndex: 0,
+    appliedFields: [],
+    skippedFields: [],
+});
+
+const unsavedReasonShown = (toastError: ReturnType<typeof vi.fn>) =>
+    toastError.mock.calls.some(c => /has unsaved changes/.test(String(c[0]))) ||
+    screen.queryAllByText(/has unsaved changes/).length > 0;
+
 const sampleEntries = [
     {
         id: 'tpl-1',
@@ -1287,12 +1305,11 @@ describe('TemplatesShellModal — Phase 6 Apply with overrides', () => {
         expect(call[2].sessionID === '' || call[2].sessionID === undefined).toBe(true);
     });
 
-    it('Import: an OPEN Sort Order workspace blocks the loadout apply with a clear gate', async () => {
+    it('Import: unsaved Sort Order changes block the loadout apply with a clear reason', async () => {
         mocks.PreviewBuildTemplateImportYAMLFromFile.mockResolvedValue(v2LoadoutImportedPreview());
-        mocks.ApplyBuildTemplateV2ToCharacterJSON.mockResolvedValue(applyV2OKResult());
-        // An open edit session for this character is a conflict for a
-        // profile/stats/equipment/spells template: the existing gate must fire
-        // and the apply binding must never be reached.
+        mocks.ApplyBuildTemplateV2ToCharacterJSON.mockResolvedValue(refusedForUnsavedSortOrder());
+        // Only unsaved changes are a conflict. The backend knows about them, so
+        // it decides and the shell shows its reason.
         mocks.GetActiveInventoryEditSessionForCharacter.mockResolvedValue({
             active: true,
             sessionID: 'sess-open',
@@ -1307,12 +1324,9 @@ describe('TemplatesShellModal — Phase 6 Apply with overrides', () => {
             fireEvent.click(screen.getByTestId('apply-overrides-apply'));
         });
 
-        await waitFor(() => {
-            expect(toastError).toHaveBeenCalled();
-        });
-        expect(toastError.mock.calls.some(c => /close the Sort Order workspace/i.test(String(c[0])))).toBe(true);
-        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).not.toHaveBeenCalled();
-        // Modal stays open so the user can close the workspace and retry.
+        await waitFor(() => expect(unsavedReasonShown(toastError)).toBe(true));
+        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON.mock.calls[0][2]).toMatchObject({ direct: true });
+        // Modal stays open so the user can save or discard and retry.
         expect(screen.getByTestId('apply-overrides-modal')).toBeInTheDocument();
     });
 
@@ -1943,13 +1957,11 @@ describe('TemplatesShellModal — Phase 7a v2 inventory.workspace apply', () => 
         };
     }
 
-    it('library Apply for v2 inventory.workspace entry without active session refuses and surfaces the no-session toast', async () => {
+    it('library Apply for v2 inventory.workspace entry works without an open Sort Order session', async () => {
         mocks.ListBuildTemplateLibrary.mockResolvedValue([v2InventoryEntry]);
         mocks.GetActiveInventoryEditSessionForCharacter.mockResolvedValue({ active: false, sessionID: '' });
         const onCharacterTemplateApplied = vi.fn();
-        const { default: toast } = await import('../../../lib/toast');
-        const toastError = (toast as unknown as { error: ReturnType<typeof vi.fn> }).error;
-        toastError.mockClear();
+        mocks.ApplyBuildTemplateV2FromLibraryToCharacter.mockResolvedValue({ preview: { ok: true, errors: [], warnings: [], summary: {} }, applied: true, charIndex: 0, appliedFields: ['items'], skippedFields: [] });
 
         render(
             <TemplatesShellModal
@@ -1965,13 +1977,9 @@ describe('TemplatesShellModal — Phase 7a v2 inventory.workspace apply', () => 
             fireEvent.click(screen.getByTestId('library-apply-v2-confirm-button'));
         });
 
-        await waitFor(() => {
-            expect(toastError).toHaveBeenCalled();
-        });
-        const msg = toastError.mock.calls[0][0] as string;
-        expect(msg).toMatch(/Sort Order workspace/i);
-        expect(mocks.ApplyBuildTemplateV2FromLibraryToCharacter).not.toHaveBeenCalled();
-        expect(onCharacterTemplateApplied).not.toHaveBeenCalled();
+        await waitFor(() => expect(mocks.ApplyBuildTemplateV2FromLibraryToCharacter).toHaveBeenCalledTimes(1));
+        expect(mocks.ApplyBuildTemplateV2FromLibraryToCharacter.mock.calls[0][2]).toMatchObject({ direct: true, sessionID: '' });
+        await waitFor(() => expect(onCharacterTemplateApplied).toHaveBeenCalled());
     });
 
     it('library Apply for v2 inventory.workspace entry WITH active session forwards sessionID to the binding', async () => {
@@ -2037,12 +2045,10 @@ describe('TemplatesShellModal — Phase 7a v2 inventory.workspace apply', () => 
         expect(opts.sessionID).toBe('');
     });
 
-    it('direct YAML Apply for v2 inventory.workspace preview without session shows error and never calls the binding', async () => {
+    it('direct YAML Apply for v2 inventory.workspace preview works without an open session', async () => {
         mocks.PreviewBuildTemplateImportYAMLFromFile.mockResolvedValue(v2InventoryImportedPreview());
         mocks.GetActiveInventoryEditSessionForCharacter.mockResolvedValue({ active: false, sessionID: '' });
-        const { default: toast } = await import('../../../lib/toast');
-        const toastError = (toast as unknown as { error: ReturnType<typeof vi.fn> }).error;
-        toastError.mockClear();
+        mocks.ApplyBuildTemplateV2ToCharacterJSON.mockResolvedValue({ preview: { ok: true, errors: [], warnings: [], summary: {} }, applied: true, charIndex: 0, appliedFields: ['items'], skippedFields: [] });
 
         render(<TemplatesShellModal onClose={vi.fn()} charIndex={0} saveLoaded />);
         await screen.findAllByTestId('library-entry');
@@ -2054,13 +2060,9 @@ describe('TemplatesShellModal — Phase 7a v2 inventory.workspace apply', () => 
             fireEvent.click(applyBtn);
         });
 
-        await waitFor(() => {
-            expect(toastError).toHaveBeenCalled();
-        });
-        expect(toastError.mock.calls[0][0]).toMatch(/Sort Order workspace/i);
-        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).not.toHaveBeenCalled();
-        // Preview must stay open so the user can fix and retry.
-        expect(screen.getByTestId('import-preview-modal')).toBeInTheDocument();
+        await waitFor(() => expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).toHaveBeenCalledTimes(1));
+        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON.mock.calls[0][2]).toMatchObject({ direct: true, sessionID: '' });
+        await waitFor(() => expect(screen.queryByTestId('import-preview-modal')).not.toBeInTheDocument());
     });
 
     it('direct YAML Apply for v2 inventory.workspace preview WITH session forwards sessionID', async () => {
@@ -2085,7 +2087,7 @@ describe('TemplatesShellModal — Phase 7a v2 inventory.workspace apply', () => 
         expect(opts.sessionID).toBe(ACTIVE_SESSION_ID);
     });
 
-    it('Apply with overrides on a mutated JSON that nominates inventory.workspace requires a session', async () => {
+    it('Apply with overrides on a mutated JSON that nominates inventory.workspace needs no session', async () => {
         const mutated = JSON.stringify({
             schema: 'saveforge.build-template',
             version: 2,
@@ -2099,9 +2101,7 @@ describe('TemplatesShellModal — Phase 7a v2 inventory.workspace apply', () => 
             }),
         );
         mocks.GetActiveInventoryEditSessionForCharacter.mockResolvedValue({ active: false, sessionID: '' });
-        const { default: toast } = await import('../../../lib/toast');
-        const toastError = (toast as unknown as { error: ReturnType<typeof vi.fn> }).error;
-        toastError.mockClear();
+        mocks.ApplyBuildTemplateV2ToCharacterJSON.mockResolvedValue({ preview: { ok: true, errors: [], warnings: [], summary: {} }, applied: true, charIndex: 0, appliedFields: ['items'], skippedFields: [] });
 
         render(<TemplatesShellModal onClose={vi.fn()} charIndex={0} saveLoaded />);
         await screen.findAllByTestId('library-entry');
@@ -2117,11 +2117,8 @@ describe('TemplatesShellModal — Phase 7a v2 inventory.workspace apply', () => 
             fireEvent.click(screen.getByTestId('apply-overrides-apply'));
         });
 
-        await waitFor(() => {
-            expect(toastError).toHaveBeenCalled();
-        });
-        expect(toastError.mock.calls.some(c => /Sort Order workspace/i.test(c[0] as string))).toBe(true);
-        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).not.toHaveBeenCalled();
+        await waitFor(() => expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).toHaveBeenCalledTimes(1));
+        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON.mock.calls[0][2]).toMatchObject({ direct: true, sessionID: '' });
     });
 
     it('Apply with overrides on a mutated JSON without inventory.workspace proceeds without session', async () => {
@@ -2161,7 +2158,7 @@ describe('TemplatesShellModal — Phase 7a v2 inventory.workspace apply', () => 
         expect(opts.sessionID).toBe('');
     });
 
-    it('Apply with overrides on a profile-only mutated JSON with an open workspace refuses with the close-workspace guidance', async () => {
+    it('Apply with overrides on a profile-only mutated JSON is refused only for unsaved Sort Order changes', async () => {
         const mutated = JSON.stringify({
             schema: 'saveforge.build-template',
             version: 2,
@@ -2175,6 +2172,7 @@ describe('TemplatesShellModal — Phase 7a v2 inventory.workspace apply', () => 
             }),
         );
         mocks.GetActiveInventoryEditSessionForCharacter.mockResolvedValue({ active: true, sessionID: 'ses-conflict' });
+        mocks.ApplyBuildTemplateV2ToCharacterJSON.mockResolvedValue(refusedForUnsavedSortOrder());
         const { default: toast } = await import('../../../lib/toast');
         const toastError = (toast as unknown as { error: ReturnType<typeof vi.fn> }).error;
         toastError.mockClear();
@@ -2193,11 +2191,9 @@ describe('TemplatesShellModal — Phase 7a v2 inventory.workspace apply', () => 
             fireEvent.click(screen.getByTestId('apply-overrides-apply'));
         });
 
-        await waitFor(() => {
-            expect(toastError).toHaveBeenCalled();
-        });
-        expect(toastError.mock.calls.some(c => /save or discard pending sort order changes, then close the sort order workspace/i.test(c[0] as string))).toBe(true);
-        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).not.toHaveBeenCalled();
+        await waitFor(() => expect(unsavedReasonShown(toastError)).toBe(true));
+        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON.mock.calls[0][2]).toMatchObject({ direct: true });
+        expect(screen.getByTestId('apply-overrides-modal')).toBeInTheDocument();
     });
 });
 
@@ -2472,14 +2468,12 @@ describe('TemplatesShellModal — Phase 7a.2 v2 weapon level override', () => {
         expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).not.toHaveBeenCalled();
     });
 
-    it('no-session gating wins before the override even reaches the binding', async () => {
+    it('the weapon override reaches the binding without an open session', async () => {
         mocks.PreviewBuildTemplateImportYAMLFromFile.mockResolvedValue(
             importedPreview(inventoryCanonical, ['inventory.workspace']),
         );
         mocks.GetActiveInventoryEditSessionForCharacter.mockResolvedValue({ active: false, sessionID: '' });
-        const { default: toast } = await import('../../../lib/toast');
-        const toastError = (toast as unknown as { error: ReturnType<typeof vi.fn> }).error;
-        toastError.mockClear();
+        mocks.ApplyBuildTemplateV2ToCharacterJSON.mockResolvedValue({ preview: { ok: true, errors: [], warnings: [], summary: {} }, applied: true, charIndex: 0, appliedFields: ['items'], skippedFields: [] });
 
         render(<TemplatesShellModal onClose={vi.fn()} charIndex={0} saveLoaded />);
         await screen.findAllByTestId('library-entry');
@@ -2498,11 +2492,9 @@ describe('TemplatesShellModal — Phase 7a.2 v2 weapon level override', () => {
             fireEvent.click(screen.getByTestId('apply-overrides-apply'));
         });
 
-        await waitFor(() => {
-            expect(toastError).toHaveBeenCalled();
-        });
-        expect(toastError.mock.calls.some(c => /Sort Order workspace/i.test(c[0] as string))).toBe(true);
-        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).not.toHaveBeenCalled();
+        await waitFor(() => expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).toHaveBeenCalledTimes(1));
+        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON.mock.calls[0][2]).toMatchObject({ direct: true, sessionID: '' });
+        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON.mock.calls[0][2].weaponLevelOverride).toMatchObject({ enabled: true, standardLevel: 15 });
     });
 });
 
@@ -2568,11 +2560,11 @@ describe('TemplatesShellModal — Phase 7b.1 v2 equipment apply', () => {
         expect(onCharacterTemplateApplied).toHaveBeenCalledWith(0);
     });
 
-    it('library Apply for equipment-only entry with an open workspace refuses with the close-workspace guidance', async () => {
+    it('library Apply for equipment-only entry is refused only for unsaved Sort Order changes', async () => {
         const activeSessionID = 'ses-eq-active';
         mocks.ListBuildTemplateLibrary.mockResolvedValue([v2EquipmentEntry]);
         mocks.GetActiveInventoryEditSessionForCharacter.mockResolvedValue({ active: true, sessionID: activeSessionID });
-        mocks.ApplyBuildTemplateV2FromLibraryToCharacter.mockResolvedValue(applyV2EquipmentOK());
+        mocks.ApplyBuildTemplateV2FromLibraryToCharacter.mockResolvedValue(refusedForUnsavedSortOrder());
         const { default: toast } = await import('../../../lib/toast');
         const toastError = (toast as unknown as { error: ReturnType<typeof vi.fn> }).error;
         toastError.mockClear();
@@ -2583,14 +2575,8 @@ describe('TemplatesShellModal — Phase 7b.1 v2 equipment apply', () => {
         await act(async () => {
             fireEvent.click(screen.getByTestId('library-apply-v2-confirm-button'));
         });
-        // The backend rejects a non-inventory apply while a session is open,
-        // so the shell refuses up-front and never invokes the binding.
-        await waitFor(() => {
-            expect(toastError).toHaveBeenCalled();
-        });
-        expect(mocks.ApplyBuildTemplateV2FromLibraryToCharacter).not.toHaveBeenCalled();
-        const msgs = toastError.mock.calls.map(c => c[0] as string);
-        expect(msgs.some(m => /save or discard pending sort order changes, then close the sort order workspace/i.test(m))).toBe(true);
+        await waitFor(() => expect(unsavedReasonShown(toastError)).toBe(true));
+        expect(mocks.ApplyBuildTemplateV2FromLibraryToCharacter.mock.calls[0][2]).toMatchObject({ direct: true });
     });
 
     it('library Apply for equipment-only entry surfaces the apply error toast when the backend rejects', async () => {
@@ -2685,12 +2671,10 @@ describe('TemplatesShellModal — Phase 8D.2 items apply', () => {
         };
     }
 
-    it('items-only imported preview without an active session toasts the session error and skips apply', async () => {
+    it('items-only imported preview applies without an active session', async () => {
         mocks.PreviewBuildTemplateImportYAMLFromFile.mockResolvedValue(itemsPreview(itemsCanonical()));
         mocks.GetActiveInventoryEditSessionForCharacter.mockResolvedValue({ active: false, sessionID: '' });
-        const { default: toast } = await import('../../../lib/toast');
-        const toastError = (toast as unknown as { error: ReturnType<typeof vi.fn> }).error;
-        toastError.mockClear();
+        mocks.ApplyBuildTemplateV2ToCharacterJSON.mockResolvedValue(itemsApplyResultOK());
         render(<TemplatesShellModal onClose={vi.fn()} charIndex={0} saveLoaded />);
         await screen.findAllByTestId('library-entry');
         await act(async () => {
@@ -2700,10 +2684,8 @@ describe('TemplatesShellModal — Phase 8D.2 items apply', () => {
         await act(async () => {
             fireEvent.click(btn);
         });
-        await waitFor(() => {
-            expect(toastError).toHaveBeenCalled();
-        });
-        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).not.toHaveBeenCalled();
+        await waitFor(() => expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).toHaveBeenCalledTimes(1));
+        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON.mock.calls[0][2]).toMatchObject({ direct: true, sessionID: '' });
     });
 
     it('items-only imported preview with an active session injects applyOptions.items.mode=addMissing onto the wire', async () => {
@@ -3182,14 +3164,12 @@ describe('TemplatesShellModal — Phase 8E.2 layout apply', () => {
         };
     }
 
-    it('layout-only imported preview without an active session toasts the session error and skips apply', async () => {
+    it('layout-only imported preview applies without an active session', async () => {
         mocks.PreviewBuildTemplateImportYAMLFromFile.mockResolvedValue(
             layoutPreview(layoutOnlyCanonical()),
         );
         mocks.GetActiveInventoryEditSessionForCharacter.mockResolvedValue({ active: false, sessionID: '' });
-        const { default: toast } = await import('../../../lib/toast');
-        const toastError = (toast as unknown as { error: ReturnType<typeof vi.fn> }).error;
-        toastError.mockClear();
+        mocks.ApplyBuildTemplateV2ToCharacterJSON.mockResolvedValue({ preview: { ok: true, errors: [], warnings: [], summary: {} }, applied: true, charIndex: 0, appliedFields: ['items'], skippedFields: [] });
         render(<TemplatesShellModal onClose={vi.fn()} charIndex={0} saveLoaded />);
         await screen.findAllByTestId('library-entry');
         await act(async () => {
@@ -3199,10 +3179,8 @@ describe('TemplatesShellModal — Phase 8E.2 layout apply', () => {
         await act(async () => {
             fireEvent.click(btn);
         });
-        await waitFor(() => {
-            expect(toastError).toHaveBeenCalled();
-        });
-        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).not.toHaveBeenCalled();
+        await waitFor(() => expect(mocks.ApplyBuildTemplateV2ToCharacterJSON).toHaveBeenCalledTimes(1));
+        expect(mocks.ApplyBuildTemplateV2ToCharacterJSON.mock.calls[0][2]).toMatchObject({ direct: true, sessionID: '' });
     });
 
     it('layout-only imported preview with an active session injects applyOptions.{inventory,storage}Layout.mode=reorderOnly onto the wire and opens the result modal', async () => {

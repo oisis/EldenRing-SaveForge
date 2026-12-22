@@ -249,6 +249,12 @@ func encodeWeaponItemID(baseID uint32, level int, infusionName string) (uint32, 
 	return baseID + uint32(infOffset) + uint32(level), nil
 }
 
+// EncodeWeaponItemID is encodeWeaponItemID for packages that add weapons
+// without an edit session.
+func EncodeWeaponItemID(baseID uint32, level int, infusionName string) (uint32, error) {
+	return encodeWeaponItemID(baseID, level, infusionName)
+}
+
 func normalizeInfusionName(name string) string {
 	if name == "Standard" {
 		return ""

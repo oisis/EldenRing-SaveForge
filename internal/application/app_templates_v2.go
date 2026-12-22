@@ -24,6 +24,13 @@ type BuildTemplateV2ExportOptions struct {
 	Description string   `json:"description"`
 	Author      string   `json:"author"`
 	Tags        []string `json:"tags"`
+
+	// ItemScope picks the items of the export: "all" (default), "inventory",
+	// "storage" or "equipped" (only what is equipped, memorised or in a quick
+	// slot).
+	ItemScope string `json:"itemScope,omitempty"`
+	// SkipKeyItems leaves key items out; crystal tears stay.
+	SkipKeyItems bool `json:"skipKeyItems,omitempty"`
 }
 
 func u32p(v uint32) *uint32 { return &v }
@@ -76,6 +83,7 @@ func buildTemplateV2SourcesFromCharacter(charVM *vm.CharacterViewModel, selectio
 			ScadutreeBlessing:   u8p(charVM.ScadutreeBlessing),
 			ShadowRealmBlessing: u8p(charVM.ShadowRealmBlessing),
 			TalismanSlots:       u8p(charVM.TalismanSlots),
+			MemoryStones:        u32p(charVM.MemoryStones),
 		}
 		if !strings.HasPrefix(charVM.ClassName, "Unknown (") {
 			profile.ClassName = charVM.ClassName
@@ -108,18 +116,22 @@ func buildTemplateV2SourcesFromCharacter(charVM *vm.CharacterViewModel, selectio
 // builders below run on that detached copy with no locks held, so a
 // concurrent writer mutating the live slot mid-build can never produce a
 // "torn template" whose sections come from different slot states.
-func (a *App) buildAndValidateTemplateV2FromCharacter(charIndex int, selectionJSON string, opts BuildTemplateV2ExportOptions) (*templates.BuildTemplate, string, error) {
+func (a *App) buildAndValidateTemplateV2FromCharacter(charIndex int, selectionJSON string, opts BuildTemplateV2ExportOptions) (*templates.BuildTemplate, string, *templates.ItemsExportReport, error) {
 	selection, err := parseTemplateSelectionJSON(selectionJSON)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
+	}
+	itemScope, err := normalizeTemplateItemScope(opts.ItemScope, selection)
+	if err != nil {
+		return nil, "", nil, err
 	}
 	slot, err := a.cloneCharacterSlot(charIndex)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	charVM, err := vm.MapParsedSlotToVM(slot)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	profile, stats := buildTemplateV2SourcesFromCharacter(charVM, selection)
 	var itemsSource *templates.ItemsLayoutSource
@@ -127,8 +139,11 @@ func (a *App) buildAndValidateTemplateV2FromCharacter(charIndex int, selectionJS
 		selection.InventoryLayout.HasAny() ||
 		selection.StorageLayout.HasAny() {
 		itemsSource, err = buildItemsSourceFromSlot(slot, charIndex)
+		if err == nil {
+			err = narrowItemsSource(slot, itemsSource, itemScope, opts.SkipKeyItems)
+		}
 		if err != nil {
-			return nil, "", fmt.Errorf("build v2 items source: %w", err)
+			return nil, "", nil, fmt.Errorf("build v2 items source: %w", err)
 		}
 	}
 	var equipment *templates.EquipmentSection
@@ -138,14 +153,20 @@ func (a *App) buildAndValidateTemplateV2FromCharacter(charIndex int, selectionJS
 		equipment, equippedSpellsRaw, equippedSpellsLimit, err = buildEquipmentSpellsSourcesFromSlot(
 			slot, charIndex, selection.Equipment.HasAny(), selection.Spells.HasAny())
 		if err != nil {
-			return nil, "", fmt.Errorf("build v2 equipment/spells source: %w", err)
+			return nil, "", nil, fmt.Errorf("build v2 equipment/spells source: %w", err)
+		}
+	}
+	var quickSlots *templates.QuickSlotsSection
+	if selection.QuickSlots.HasAny() {
+		if quickSlots, err = buildQuickSlotsFromSlot(slot); err != nil {
+			return nil, "", nil, err
 		}
 	}
 	tags := opts.Tags
 	if tags == nil {
 		tags = []string{}
 	}
-	tpl, err := templates.BuildV2Template(templates.ExportV2Options{
+	tpl, itemsReport, err := templates.BuildV2TemplateWithReport(templates.ExportV2Options{
 		AppVersion: appVersion,
 		Metadata: &templates.TemplateMetadata{
 			Name:                 opts.Name,
@@ -161,16 +182,31 @@ func (a *App) buildAndValidateTemplateV2FromCharacter(charIndex int, selectionJS
 		Equipment:           equipment,
 		EquippedSpellsRaw:   equippedSpellsRaw,
 		EquippedSpellsLimit: equippedSpellsLimit,
+		QuickSlots:          quickSlots,
 		Selection:           selection,
 	})
 	if err != nil {
-		return nil, "", fmt.Errorf("build v2 template: %w", err)
+		return nil, "", nil, fmt.Errorf("build v2 template: %w", err)
+	}
+	if tpl.Sections.Items != nil {
+		tpl.Sections.Items.AllCategories = itemScope != templateItemScopeEquipped
+	}
+	if onlyItemsSelected(tpl.Selection) && len(tpl.Sections.Items.Entries) == 0 {
+		return nil, "", nil, fmt.Errorf("there are no items to export in the selected part of this character")
 	}
 	data, err := marshalBuildTemplate(tpl)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
-	return tpl, string(data), nil
+	return tpl, string(data), itemsReport, nil
+}
+
+// onlyItemsSelected reports a template that carries nothing besides items and
+// their order.
+func onlyItemsSelected(selection *templates.TemplateSelection) bool {
+	rest := *selection
+	rest.Items, rest.InventoryLayout, rest.StorageLayout = nil, nil, nil
+	return selection.Items.HasAny() && !rest.HasAnySelected()
 }
 
 // ExportBuildTemplateV2JSONFromCharacter returns the canonical JSON for a
@@ -181,7 +217,7 @@ func (a *App) buildAndValidateTemplateV2FromCharacter(charIndex int, selectionJS
 // Dialog-less and filesystem-less. Use it from a UI that has its own
 // preview / save UX (Phase 3D) or from tests.
 func (a *App) ExportBuildTemplateV2JSONFromCharacter(charIndex int, selectionJSON string, opts BuildTemplateV2ExportOptions) (string, error) {
-	_, jsonText, err := a.buildAndValidateTemplateV2FromCharacter(charIndex, selectionJSON, opts)
+	_, jsonText, _, err := a.buildAndValidateTemplateV2FromCharacter(charIndex, selectionJSON, opts)
 	return jsonText, err
 }
 
@@ -191,11 +227,22 @@ func (a *App) ExportBuildTemplateV2JSONFromCharacter(charIndex int, selectionJSO
 // library" call (Phase 3C.2) can reuse the exact same bytes — the
 // anti-TOCTOU pattern already used by the YAML import path.
 func (a *App) PreviewBuildTemplateV2FromCharacter(charIndex int, selectionJSON string, opts BuildTemplateV2ExportOptions) (LoadedTemplatePreview, error) {
-	tpl, jsonText, err := a.buildAndValidateTemplateV2FromCharacter(charIndex, selectionJSON, opts)
+	tpl, jsonText, itemsReport, err := a.buildAndValidateTemplateV2FromCharacter(charIndex, selectionJSON, opts)
 	if err != nil {
 		return LoadedTemplatePreview{}, err
 	}
-	report := templates.PreviewBuildTemplateImport(tpl, templates.ImportPreviewOptions{Mode: "append"})
+	report := templates.PreviewBuildTemplateImport(tpl, templates.ImportPreviewOptions{Mode: "append", DirectApply: true})
+	if itemsReport != nil {
+		for _, skipped := range itemsReport.Skipped {
+			report.Warnings = append(report.Warnings, templates.ImportPreviewIssue{
+				Severity:   "warning",
+				Code:       templates.IssueCodeExportItemSkipped,
+				Message:    fmt.Sprintf("%s was left out: %s", skipped.Name, skipped.Reason),
+				Container:  skipped.Container,
+				BaseItemID: skipped.BaseItemID,
+			})
+		}
+	}
 	return LoadedTemplatePreview{Report: report, JSON: jsonText}, nil
 }
 
@@ -209,7 +256,7 @@ func (a *App) PreviewBuildTemplateV2FromCharacter(charIndex int, selectionJSON s
 // requested selection), and sections.profile / sections.stats survive
 // untouched.
 func (a *App) ExportBuildTemplateV2YAMLFromCharacter(charIndex int, selectionJSON string, opts BuildTemplateV2ExportOptions) (string, error) {
-	tpl, _, err := a.buildAndValidateTemplateV2FromCharacter(charIndex, selectionJSON, opts)
+	tpl, _, _, err := a.buildAndValidateTemplateV2FromCharacter(charIndex, selectionJSON, opts)
 	if err != nil {
 		return "", err
 	}
@@ -230,7 +277,7 @@ func (a *App) ExportBuildTemplateV2YAMLFromCharacter(charIndex int, selectionJSO
 // opts.Name may be empty — Library falls back to a "template-" filename
 // stem when no display name is provided.
 func (a *App) SaveBuildTemplateV2FromCharacterToLibrary(charIndex int, selectionJSON string, opts BuildTemplateV2ExportOptions) (templates.LibraryTemplateEntry, error) {
-	tpl, _, err := a.buildAndValidateTemplateV2FromCharacter(charIndex, selectionJSON, opts)
+	tpl, _, _, err := a.buildAndValidateTemplateV2FromCharacter(charIndex, selectionJSON, opts)
 	if err != nil {
 		return templates.LibraryTemplateEntry{}, err
 	}
@@ -262,20 +309,6 @@ func (a *App) cloneCharacterSlot(charIndex int) (*core.SaveSlot, error) {
 	a.slotMu[charIndex].Lock()
 	defer a.slotMu[charIndex].Unlock()
 	return core.CloneSlot(&a.save.Slots[charIndex]), nil
-}
-
-// buildItemsSourceFromSlot builds a read-only ItemsLayoutSource from an
-// already-detached slot snapshot. Lock-free by contract: the caller
-// (cloneCharacterSlot) has already isolated the slot bytes.
-func buildItemsSourceFromSlot(slot *core.SaveSlot, charIndex int) (*templates.ItemsLayoutSource, error) {
-	snap, err := editor.BuildSnapshot(slot, "", charIndex)
-	if err != nil {
-		return nil, err
-	}
-	return &templates.ItemsLayoutSource{
-		InventoryItems: snap.InventoryItems,
-		StorageItems:   snap.StorageItems,
-	}, nil
 }
 
 // buildEquipmentSpellsSourcesFromSlot reads the equipped loadout and the raw

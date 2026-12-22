@@ -19,28 +19,17 @@ import { WeaponOverridePayload } from './WeaponLevelOverridePanel';
 import { ImportTemplateFromURLModal } from './ImportTemplateFromURLModal';
 import { useModalEscape } from './useModalEscape';
 
-// TemplatesShellModal is the global, sidebar-mounted Templates surface.
-// Phase 1 scope: library-only. Apply / Create-from-current-workspace
-// stay on the existing SortOrderTab dropdown because they require an
-// active InventoryEditSession, which the global shell does not own.
-// See spec/56 §6 and §17 Phase 1.
+// TemplatesShellModal is the sidebar-mounted Templates surface: the library,
+// creating a template from the selected character, importing YAML from a file or
+// URL, and applying a template to the selected character.
 //
-// Phase 2B adds public-YAML sharing without giving the global shell an
-// Apply path:
-//   - per-entry "Export YAML" wired through TemplateLibraryModal's new
-//     onExportAsYAML prop;
-//   - a top-level "Import YAML from File…" action that opens the
-//     existing ImportTemplatePreviewModal in import-to-library mode;
-//   - canonical JSON returned by the YAML preview is held in component
-//     state and handed verbatim to SaveImportedBuildTemplateJSONToLibrary
-//     when the user clicks Save to Library (anti-TOCTOU contract — the
-//     file on disk is never re-read between Preview and Save).
+// Every apply goes straight to the character in memory as one undoable change
+// (ApplyTemplateV2Options.direct). It needs no Sort Order workspace; the backend
+// refuses only when one is open with unsaved changes.
 //
-// Two distinct preview shapes coexist:
-//   - libraryPreview: user clicked Preview on an existing library entry
-//     (read-only; no Save to Library, no Apply);
-//   - importedPreview: user just imported a YAML file (read-only vs
-//     save/workspace; gains Save to Library when report.ok; no Apply).
+// The canonical JSON a YAML preview returns is held in component state and
+// passed on verbatim, so the file is never re-read between Preview and Save or
+// Apply.
 
 interface Props {
     onClose: () => void;
@@ -76,18 +65,7 @@ type OverridesSource =
     | { kind: 'import'; canonicalJSON: string; sourceLabel: string; path: string }
     | { kind: 'library'; canonicalJSON: string; sourceLabel: string; entryID: string };
 
-// INVENTORY_WORKSPACE_SECTION is the canonical selection key used by
-// the backend schema. Kept as a constant so the two call sites that
-// peek into a template's selectedSections list agree on the spelling.
-const INVENTORY_WORKSPACE_SECTION = 'inventory.workspace';
-// ITEMS_SECTION — Phase 8D.2 canonical selection key. Items share the
-// active-session gate with inventory.workspace; both also surface the
-// runtime weapon level override in the overrides modal.
 const ITEMS_SECTION = 'items';
-// Phase 8E.2 — layout sections share the active-session gate with items
-// and inventory.workspace. The backend Phase 8E.1 writer mutates
-// sess.Workspace ordering, so an active edit session is mandatory even
-// for layout-only templates.
 const INVENTORY_LAYOUT_SECTION = 'inventoryLayout';
 const STORAGE_LAYOUT_SECTION = 'storageLayout';
 const ITEM_APPLY_MODE_ADD_MISSING = 'addMissing';
@@ -188,45 +166,8 @@ function injectExplicitApplyDefaults(canonical: string): string {
     }
 }
 
-// NO_SESSION_MESSAGE is the shared toast/inline copy surfaced when the
-// user tries to apply a v2 inventory.workspace template without an
-// active Inventory Edit Session. The string mirrors the backend's
-// IssueCodeInventorySessionRequired message so frontend + backend stay
-// in lock-step.
-const NO_SESSION_MESSAGE =
-    'Open the Sort Order workspace before applying inventory templates.';
-
-// OPEN_SESSION_CONFLICT_MESSAGE is the counterpart surfaced when the
-// template touches only profile / stats / equipment / spells but an
-// Inventory Edit Session is open for the target character. The backend
-// (app_templates_v2_apply.go, IssueCodeStructureInvalid "close the
-// inventory edit session…") rejects that combination outright, so we
-// refuse up-front with actionable guidance instead of letting the button
-// look live and fail late with the raw backend message.
-//
-// SaveInventoryWorkspaceChanges only persists pending edits — it does NOT
-// end the session, so the conflict survives a bare save. The wording must
-// therefore spell out both steps: save/discard, THEN close the workspace.
-const OPEN_SESSION_CONFLICT_MESSAGE =
-    'Save or discard pending Sort Order changes, then close the Sort Order workspace for this character before applying a profile / stats / equipment / spells template.';
-
-// sessionGateError encodes the two symmetric active-session rules the
-// backend enforces so every Apply path (library, imported preview,
-// overrides) stays in lock-step. Returns the user-facing message to
-// surface, or undefined when the apply may proceed.
-//   - needsSession && no session  → must open the workspace first.
-//   - !needsSession && a session  → save or discard pending changes, then close the workspace first.
-function sessionGateError(needsSession: boolean, sessionID: string | undefined): string | undefined {
-    if (needsSession && !sessionID) return NO_SESSION_MESSAGE;
-    if (!needsSession && sessionID) return OPEN_SESSION_CONFLICT_MESSAGE;
-    return undefined;
-}
-
 // fetchActiveSessionID resolves the current session ID for the given
-// character via the read-only Wails endpoint. Returns undefined when
-// there is no active session — the caller decides whether that is a
-// hard error (inventory.workspace template) or a no-op (profile/stats
-// template that doesn't need a session).
+// character via the read-only Wails endpoint, or undefined when there is none.
 async function fetchActiveSessionID(charIndex: number): Promise<string | undefined> {
     try {
         const res = await GetActiveInventoryEditSessionForCharacter(charIndex);
@@ -234,36 +175,18 @@ async function fetchActiveSessionID(charIndex: number): Promise<string | undefin
             return res.sessionID;
         }
     } catch {
-        // The endpoint is best-effort. Treat a backend error the same
-        // as "no active session"; the apply path will refuse loudly if
-        // the template requires one.
+        // Best-effort: the backend checks the session itself.
     }
     return undefined;
 }
 
-// canonicalJSONNeedsSession returns true when the canonical JSON
-// payload's selection nominates inventory.workspace. Used by the
-// overrides confirm handler, which works on a mutated JSON blob rather
-// than a structured report.
-function canonicalJSONNeedsSession(canonical: string): boolean {
-    if (!canonical) return false;
-    try {
-        const parsed = JSON.parse(canonical) as {
-            selection?: { 'inventory.workspace'?: unknown };
-        };
-        const sel = parsed?.selection?.[INVENTORY_WORKSPACE_SECTION];
-        if (sel === undefined || sel === null) return false;
-        if (typeof sel === 'boolean') return sel;
-        if (typeof sel === 'object') {
-            for (const v of Object.values(sel as Record<string, unknown>)) {
-                if (v === true) return true;
-            }
-        }
-        return false;
-    } catch {
-        return false;
-    }
+// nothingToApply is a finished apply that found the character already matching
+// the template: not applied, and no error either.
+function nothingToApply(result: main.ApplyTemplateV2Result): boolean {
+    return !result.applied && result.preview?.ok === true && (result.preview.errors?.length ?? 0) === 0;
 }
+
+const NOTHING_TO_APPLY_MESSAGE = 'Nothing to change: the character already has everything this template can apply.';
 
 export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacterTemplateApplied }: Props) {
     const [libraryPreview, setLibraryPreview] = useState<templates.ImportPreviewReport | null>(null);
@@ -394,7 +317,7 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
     );
 
     const handleApplyV2FromLibrary = useCallback(
-        async (entry: templates.LibraryTemplateEntry) => {
+        async (entry: templates.LibraryTemplateEntry, replaceItems: boolean) => {
             // The library modal disables the button under the same
             // conditions, but the guard belongs here too — the parent
             // owns the bindings call and must never invoke it without a
@@ -404,36 +327,12 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
                 toast.error(`Templates: ${msg}`);
                 throw new Error(msg);
             }
-            // Phase 7a — inventory.workspace templates require an
-            // active Inventory Edit Session for the same charIndex. We
-            // look it up before sending the apply so the user sees the
-            // "Open the Sort Order workspace first" guidance instead
-            // of a generic backend error. Profile/stats-only entries
-            // do not need a session; we still forward the ID if one
-            // happens to be open so the user can apply mixed templates
-            // in the same pass later without re-opening the workspace.
             const selectedSections = entry.selectedSections ?? [];
-            // Phase 8D.2 — items joins inventory.workspace under the
-            // active-session gate. Library entries that nominate items
-            // (with or without layout) need a session for the same
-            // reason: both mutate sess.Workspace.
-            //
-            // Phase 8E.2 — layout sections (inventoryLayout / storageLayout)
-            // share the same gate. The 8E.1 writer reorders sess.Workspace
-            // so an active edit session is mandatory even for layout-only
-            // entries.
             const hasItems = selectedSections.includes(ITEMS_SECTION);
             const hasLayout =
                 selectedSections.includes(INVENTORY_LAYOUT_SECTION) ||
                 selectedSections.includes(STORAGE_LAYOUT_SECTION);
-            const needsSession =
-                selectedSections.includes(INVENTORY_WORKSPACE_SECTION) || hasItems || hasLayout;
             const sessionID = await fetchActiveSessionID(charIndex);
-            const gateError = sessionGateError(needsSession, sessionID);
-            if (gateError) {
-                toast.error(`Templates: ${gateError}`);
-                throw new Error(gateError);
-            }
             // Phase 8D.3 / 8E.2 — for items- or layout-bearing library
             // entries we want applyOptions.items.mode and
             // applyOptions.{inventory,storage}Layout.mode to land on
@@ -466,6 +365,8 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
                         main.ApplyTemplateV2Options.createFrom({
                             mode: 'append',
                             sessionID: sessionID ?? '',
+                            direct: true,
+                            replaceItems,
                         }),
                     );
                 } else {
@@ -475,12 +376,21 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
                         main.ApplyTemplateV2Options.createFrom({
                             mode: 'append',
                             sessionID: sessionID ?? '',
+                            direct: true,
+                            replaceItems,
                         }),
                     );
                 }
             } catch (err) {
                 toast.error(`Templates: ${String(err)}`);
                 throw err;
+            }
+            if (nothingToApply(result)) {
+                toast(NOTHING_TO_APPLY_MESSAGE);
+                if ((result.preview?.warnings?.length ?? 0) > 0) {
+                    setApplyResult({ sourceLabel: entry.name || entry.id, charIndex, result, showItemCounts: hasItems });
+                }
+                return;
             }
             if (!result.applied) {
                 const firstErr = result.preview?.errors?.[0]?.message ?? 'Apply did not complete.';
@@ -594,33 +504,14 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
             mutatedJSON: string,
             weaponOverride: WeaponOverridePayload,
             characterOverride: CharacterOverridePayload,
+            replaceItems: boolean,
         ) => {
             if (!overridesSource) return;
             if (!saveLoaded || charIndex === undefined) return;
             if (applyingV2WithOverrides) return;
-            // Phase 7a — Apply with overrides may forward a template
-            // that carries inventory.workspace alongside the edited
-            // profile/stats. Inspect the mutated JSON itself (it is
-            // the source of truth at confirm time) and gate on session
-            // availability before invoking the apply binding.
-            //
-            // Phase 8D.2 — sections.items rides the same gate: both
-            // inventory.workspace and items mutate sess.Workspace and
-            // need an active edit session.
-            //
-            // Phase 8E.2 — inventoryLayout / storageLayout also reorder
-            // sess.Workspace and therefore share the active-session
-            // requirement.
             const hasItems = canonicalJSONHasItems(mutatedJSON);
             const hasLayout = canonicalJSONHasAnyLayout(mutatedJSON);
-            const needsSession =
-                canonicalJSONNeedsSession(mutatedJSON) || hasItems || hasLayout;
             const sessionID = await fetchActiveSessionID(charIndex);
-            const gateError = sessionGateError(needsSession, sessionID);
-            if (gateError) {
-                toast.error(`Templates: ${gateError}`);
-                return;
-            }
             // Phase 8D.2 / 8E.2 — surface the explicit addMissing and
             // layout reorderOnly modes on the wire when their respective
             // sections are part of this apply. injectExplicitApplyDefaults
@@ -644,11 +535,22 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
                     main.ApplyTemplateV2Options.createFrom({
                         mode: 'append',
                         sessionID: sessionID ?? '',
+                        direct: true,
+                        replaceItems,
                         weaponLevelOverride: weaponOverride,
                         deriveLevelFromStats: characterOverride.deriveLevelFromStats,
                         classOverride: characterOverride.classOverride,
                     }),
                 );
+                if (nothingToApply(result)) {
+                    toast(NOTHING_TO_APPLY_MESSAGE);
+                    const sourceLabel = overridesSource.sourceLabel;
+                    setOverridesSource(null);
+                    if ((result.preview?.warnings?.length ?? 0) > 0) {
+                        setApplyResult({ sourceLabel, charIndex, result, showItemCounts: hasItems });
+                    }
+                    return;
+                }
                 if (!result.applied) {
                     const firstErr = result.preview?.errors?.[0]?.message ?? 'Apply did not complete.';
                     toast.error(`Templates: ${firstErr}`);
@@ -680,7 +582,7 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
         setOverridesSource(null);
     }, [applyingV2WithOverrides]);
 
-    const handleApplyV2FromImportedPreview = useCallback(async () => {
+    const handleApplyV2FromImportedPreview = useCallback(async (replaceItems: boolean) => {
         // Defensive parent-side guards. The modal already disables the
         // button under the same conditions, but we never want to invoke
         // the v2 apply binding without a loaded save + selected character
@@ -690,30 +592,12 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
         if (!importedPreview.canonicalJSON) return;
         if (!saveLoaded || charIndex === undefined) return;
         if (applyingV2FromImport) return;
-        // Phase 7a — inventory.workspace templates need an active
-        // session. The preview summary lists the selected sections;
-        // when it includes inventory.workspace and no session is open,
-        // refuse before the apply binding is invoked.
-        //
-        // Phase 8D.2 — sections.items shares the same active-session
-        // gate. Both apply paths mutate sess.Workspace; both surface
-        // the same "open the Sort Order workspace first" guidance.
-        //
-        // Phase 8E.2 — inventoryLayout / storageLayout reorder
-        // sess.Workspace too; same gate, same guidance.
         const selectedSections = importedPreview.report.summary?.selectedSections ?? [];
         const hasItems = selectedSections.includes(ITEMS_SECTION);
         const hasLayout =
             selectedSections.includes(INVENTORY_LAYOUT_SECTION) ||
             selectedSections.includes(STORAGE_LAYOUT_SECTION);
-        const needsSession =
-            selectedSections.includes(INVENTORY_WORKSPACE_SECTION) || hasItems || hasLayout;
         const sessionID = await fetchActiveSessionID(charIndex);
-        const gateError = sessionGateError(needsSession, sessionID);
-        if (gateError) {
-            toast.error(`Templates: ${gateError}`);
-            return;
-        }
         // Phase 8D.2 / 8E.2 — make addMissing (items) and reorderOnly
         // (inventoryLayout / storageLayout) intents explicit on the
         // wire. injectExplicitApplyDefaults is a no-op when none of
@@ -730,8 +614,17 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
                 main.ApplyTemplateV2Options.createFrom({
                     mode: 'append',
                     sessionID: sessionID ?? '',
+                    direct: true,
+                    replaceItems,
                 }),
             );
+            if (nothingToApply(result)) {
+                toast(NOTHING_TO_APPLY_MESSAGE);
+                if ((result.preview?.warnings?.length ?? 0) > 0) {
+                    setApplyResult({ sourceLabel: 'imported template', charIndex, result, showItemCounts: hasItems });
+                }
+                return;
+            }
             if (!result.applied) {
                 const firstErr = result.preview?.errors?.[0]?.message ?? 'Apply did not complete.';
                 toast.error(`Templates: ${firstErr}`);
@@ -1083,6 +976,11 @@ function ApplyResultModal({
                                 Storage:{' '}
                                 <span className="font-bold">{result.storageItemsApplied}</span>
                             </div>
+                            {(result.itemsRemoved ?? 0) > 0 && (
+                                <div data-testid="items-apply-result-removed">
+                                    Removed: <span className="font-bold">{result.itemsRemoved}</span>
+                                </div>
+                            )}
                         </section>
                     )}
                     {showLayoutCounters && (
@@ -1122,9 +1020,8 @@ function ApplyResultModal({
                                 data-testid="items-apply-result-layout-note"
                                 className="mt-1 text-[10px] text-muted-foreground"
                             >
-                                Layout apply is reorder-only — no items are added, removed, or
-                                replaced. Extras stay; missing entries are skipped with
-                                warnings.
+                                The order step moves items only. Items the template does not list
+                                follow after it.
                             </p>
                         </section>
                     )}

@@ -29,6 +29,7 @@ const (
 	ItemCategoryRangedAndCatalysts  = "ranged_and_catalysts"
 	ItemCategoryShields             = "shields"
 	ItemCategoryAshesOfWar          = "ashes_of_war"
+	ItemCategoryAshes               = "ashes"
 	ItemCategoryArmorHead           = "head"
 	ItemCategoryArmorChest          = "chest"
 	ItemCategoryArmorArms           = "arms"
@@ -50,6 +51,7 @@ var itemCategoryAllowlist = map[string]bool{
 	ItemCategoryRangedAndCatalysts:  true,
 	ItemCategoryShields:             true,
 	ItemCategoryAshesOfWar:          true,
+	ItemCategoryAshes:               true,
 	ItemCategoryArmorHead:           true,
 	ItemCategoryArmorChest:          true,
 	ItemCategoryArmorArms:           true,
@@ -179,7 +181,11 @@ var layoutApplyModeAllowlist = map[string]bool{
 // inventory and storage via the "both" location value, and avoids
 // duplicating heavy weapon/AoW metadata across containers.
 type ItemsSection struct {
-	Entries []TemplateItemEntryV2 `json:"entries" yaml:"entries"`
+	// AllCategories says the export covered every item category of the
+	// containers whose layout it carries. Older exports left most categories
+	// out, so without it a missing category means "unknown", never "none".
+	AllCategories bool                  `json:"allCategories,omitempty" yaml:"allCategories,omitempty"`
+	Entries       []TemplateItemEntryV2 `json:"entries" yaml:"entries"`
 }
 
 // TemplateItemEntryV2 is the v2 per-item record. EntryID is the

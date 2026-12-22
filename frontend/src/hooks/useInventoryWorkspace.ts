@@ -162,6 +162,11 @@ export function useInventoryWorkspace(): UseInventoryWorkspaceResult {
             if (current.dirty) applySnapshot(current);
             else await start(current.characterIndex);
         } catch (err) {
+            // Applying a template closes the session it makes stale.
+            if (isSessionGone(err) && characterIndexRef.current != null) {
+                await start(characterIndexRef.current);
+                return;
+            }
             handleError('Failed to reload inventory session', err);
         }
     }, [applySnapshot, handleError, start]);

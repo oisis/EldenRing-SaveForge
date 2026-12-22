@@ -8,6 +8,7 @@ import {
     STAT_KEYS,
     StatBlock,
 } from '../../lib/characterProgression';
+import { ItemsApplyMode } from './ItemsApplyMode';
 import { useModalEscape } from './useModalEscape';
 import { WeaponLevelOverridePanel, WeaponOverridePayload } from './WeaponLevelOverridePanel';
 
@@ -770,6 +771,7 @@ interface ApplyOverridesModalProps {
         mutatedJSON: string,
         weaponOverride: WeaponOverridePayload,
         characterOverride: CharacterOverridePayload,
+        replaceItems: boolean,
     ) => void | Promise<void>;
     applying?: boolean;
 }
@@ -795,6 +797,7 @@ export function ApplyOverridesModal({
     const [characterOverride, setCharacterOverride] = useState<CharacterOverridePayload | null>(null);
     const [weaponOverride, setWeaponOverride] = useState<WeaponOverridePayload>(undefined);
     const [weaponInvalid, setWeaponInvalid] = useState(false);
+    const [replaceItems, setReplaceItems] = useState(false);
     const onDialogKeyDown = useModalEscape(onCancel, !!applying);
 
     useEffect(() => {
@@ -858,9 +861,11 @@ export function ApplyOverridesModal({
         return !!raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw as object).length > 0;
     }, [canonicalJSON]);
 
-    const hasLayoutSelection = useMemo(() => {
+    const selectedSections = useMemo(() => {
         const selection = safeParse(canonicalJSON)?.selection as Record<string, unknown> | undefined;
-        return !!selection?.inventoryLayout || !!selection?.storageLayout;
+        return Object.entries(selection ?? {})
+            .filter(([, value]) => !!value)
+            .map(([key]) => key);
     }, [canonicalJSON]);
 
     const handleMutated = useCallback((
@@ -942,19 +947,21 @@ export function ApplyOverridesModal({
                                 Items mode
                             </h3>
                             <div className="text-[11px]">
-                                <span className="font-bold">Add missing only</span>
-                                <span className="text-muted-foreground">
-                                    {' '}— inserts template items the character does not already own. Nothing is deleted or replaced.
-                                </span>
+                                {replaceItems ? null : (
+                                    <>
+                                        <span className="font-bold">Add missing only</span>
+                                        <span className="text-muted-foreground">
+                                            {' '}— inserts template items the character does not already own. Nothing is deleted or replaced.
+                                        </span>
+                                    </>
+                                )}
+                                <ItemsApplyMode
+                                    sections={selectedSections}
+                                    replace={replaceItems}
+                                    onChange={setReplaceItems}
+                                    disabled={applying}
+                                />
                             </div>
-                            {hasLayoutSelection && (
-                                <div
-                                    data-testid="apply-overrides-items-layout-ignored"
-                                    className="text-[10px] text-warning-foreground/90"
-                                >
-                                    Inventory / storage layout sections will be ignored — layout apply is not supported in Phase 8D.2.
-                                </div>
-                            )}
                         </section>
                     )}
                     {showWeaponOverride && (
@@ -989,7 +996,7 @@ export function ApplyOverridesModal({
                             data-testid="apply-overrides-apply"
                             onClick={() => {
                                 if (canApply && mutatedJSON && characterOverride) {
-                                    void onConfirm(mutatedJSON, weaponOverride, characterOverride);
+                                    void onConfirm(mutatedJSON, weaponOverride, characterOverride, replaceItems);
                                 }
                             }}
                             disabled={!canApply}

@@ -210,17 +210,27 @@ func TestExportV2_Equipment_ReadsArmamentsIgnoresDecoyHeader(t *testing.T) {
 	}
 }
 
-// Equipment is mutually exclusive with items / layout — the backend rejects
-// the combination even on a direct export call, not only in the UI.
-func TestExportV2_EquipmentWithItems_Rejected(t *testing.T) {
-	app := spellsApplyFixture(t)
-	seedFixtureEquipped(t, app, allEmptyEquipped())
-	_, err := app.ExportBuildTemplateV2JSONFromCharacter(0, `{"equipment":true,"items":true}`, BuildTemplateV2ExportOptions{Name: "bad"})
-	if err == nil {
-		t.Fatal("expected rejection when equipment is combined with items")
+// Equipment and items travel together, so one template can carry a whole character.
+func TestExportV2_EquipmentWithItems_BothSectionsLand(t *testing.T) {
+	app, items := newLoadoutFixture(t)
+	out, err := app.ExportBuildTemplateV2JSONFromCharacter(0, `{"equipment":true,"items":true}`, BuildTemplateV2ExportOptions{Name: "both"})
+	if err != nil {
+		t.Fatalf("export equipment+items: %v", err)
 	}
-	if !strings.Contains(err.Error(), "equipment cannot be combined") {
-		t.Errorf("error should explain the equipment/items exclusion, got %q", err.Error())
+	tpl := decodeExport(t, out)
+	if tpl.Sections.Equipment == nil || tpl.Sections.Equipment.WeaponRightHand1 == nil ||
+		tpl.Sections.Equipment.WeaponRightHand1.BaseItemID != items.weaponBaseID {
+		t.Errorf("equipped weapon missing in combined export: %+v", tpl.Sections.Equipment)
+	}
+	if tpl.Sections.Items == nil {
+		t.Fatal("items section missing in combined export")
+	}
+	found := false
+	for _, e := range tpl.Sections.Items.Entries {
+		found = found || e.ItemID == items.weaponBaseID
+	}
+	if !found {
+		t.Error("the equipped weapon is not among the exported items")
 	}
 }
 

@@ -528,8 +528,8 @@ describe('CreateTemplateV2Modal — loadout (Equipment / Spells)', () => {
     });
 });
 
-describe('CreateTemplateV2Modal — Equipment vs Items/Layout gate', () => {
-    it('selecting Equipment disables Items + layout and shows the exclusivity note', () => {
+describe('CreateTemplateV2Modal — Equipment together with Items/Layout', () => {
+    it('selecting Equipment keeps Items + layout available and explains the pairing', () => {
         render(<CreateTemplateV2Modal {...defaultProps()} />);
 
         expect(screen.queryByTestId('create-template-v2-equipment-note')).toBeNull();
@@ -537,39 +537,44 @@ describe('CreateTemplateV2Modal — Equipment vs Items/Layout gate', () => {
         fireEvent.click(screen.getByTestId('create-template-v2-equipment'));
 
         expect(screen.getByTestId('create-template-v2-equipment-note')).toBeInTheDocument();
-        expect((screen.getByTestId('create-template-v2-items') as HTMLInputElement).disabled).toBe(true);
-        expect((screen.getByTestId('create-template-v2-inventory-layout') as HTMLInputElement).disabled).toBe(true);
-        expect((screen.getByTestId('create-template-v2-storage-layout') as HTMLInputElement).disabled).toBe(true);
+        const box = (id: string) => screen.getByTestId(id) as HTMLInputElement;
+        expect(box('create-template-v2-items').disabled).toBe(false);
+        fireEvent.click(box('create-template-v2-items'));
+        expect(box('create-template-v2-inventory-layout').disabled).toBe(false);
+        expect(box('create-template-v2-storage-layout').disabled).toBe(false);
+        // The note says the items are missing, so it goes away once they are included.
+        expect(screen.queryByTestId('create-template-v2-equipment-note')).toBeNull();
     });
 
-    it('Equipment and Items exclude each other by disabling, reversibly', () => {
+    it('Equipment and Items are independent in both directions', () => {
         render(<CreateTemplateV2Modal {...defaultProps()} />);
 
         const items = () => screen.getByTestId('create-template-v2-items') as HTMLInputElement;
         const equipment = () => screen.getByTestId('create-template-v2-equipment') as HTMLInputElement;
 
-        // Selecting Items disables Equipment...
         fireEvent.click(items());
-        expect(equipment().disabled).toBe(true);
-
-        // ...and deselecting Items re-enables it (the real browser path — a
-        // disabled checkbox is never clickable, so exclusivity is enforced by
-        // disabling, not by a silent programmatic uncheck).
-        fireEvent.click(items());
-        expect(equipment().disabled).toBe(false);
-
-        // Selecting Equipment now disables Items + both layout toggles.
         fireEvent.click(equipment());
-        expect(items().disabled).toBe(true);
-        expect((screen.getByTestId('create-template-v2-inventory-layout') as HTMLInputElement).disabled).toBe(true);
-        expect((screen.getByTestId('create-template-v2-storage-layout') as HTMLInputElement).disabled).toBe(true);
+        expect(items().checked).toBe(true);
+        expect(equipment().checked).toBe(true);
+
+        // Clearing one leaves the other as the user set it.
+        fireEvent.click(items());
+        expect(items().checked).toBe(false);
+        expect(equipment().checked).toBe(true);
+        fireEvent.click(items());
+        fireEvent.click(equipment());
+        expect(items().checked).toBe(true);
+        expect(equipment().checked).toBe(false);
     });
 
-    it('selecting Items disables the Equipment checkbox', () => {
+    it('selecting Items keeps the Equipment checkbox enabled', () => {
         render(<CreateTemplateV2Modal {...defaultProps()} />);
 
         fireEvent.click(screen.getByTestId('create-template-v2-items'));
-        expect((screen.getByTestId('create-template-v2-equipment') as HTMLInputElement).disabled).toBe(true);
+        const equipment = screen.getByTestId('create-template-v2-equipment') as HTMLInputElement;
+        expect(equipment.disabled).toBe(false);
+        fireEvent.click(equipment);
+        expect(equipment.checked).toBe(true);
     });
 
     it('Spells stays available alongside Equipment', () => {

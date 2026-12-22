@@ -26,6 +26,7 @@ type ProfileSource struct {
 	ScadutreeBlessing   *uint8
 	ShadowRealmBlessing *uint8
 	TalismanSlots       *uint8
+	MemoryStones        *uint32
 }
 
 // StatsSource is the neutral DTO for the eight character stats.
@@ -98,6 +99,9 @@ type ExportV2Options struct {
 	// `buildItemsAndLayouts` for the translation contract.
 	ItemsSource *ItemsLayoutSource
 
+	// QuickSlots is the source for sections.quickSlots, already in schema shape.
+	QuickSlots *QuickSlotsSection
+
 	Selection *TemplateSelection
 }
 
@@ -120,54 +124,52 @@ type ExportV2Options struct {
 // The result is fed through ValidateBuildTemplate before returning;
 // callers therefore never see an internally-inconsistent template.
 func BuildV2Template(opts ExportV2Options) (*BuildTemplate, error) {
+	tpl, _, err := BuildV2TemplateWithReport(opts)
+	return tpl, err
+}
+
+// BuildV2TemplateWithReport is BuildV2Template plus the list of item rows that
+// could not be exported. The report is nil when no items were selected.
+func BuildV2TemplateWithReport(opts ExportV2Options) (*BuildTemplate, *ItemsExportReport, error) {
 	if opts.Selection == nil {
-		return nil, fmt.Errorf("BuildV2Template: selection is required for v2 templates")
+		return nil, nil, fmt.Errorf("BuildV2Template: selection is required for v2 templates")
 	}
 	if !opts.Selection.HasAnySelected() {
-		return nil, fmt.Errorf("BuildV2Template: selection has no selected fields")
+		return nil, nil, fmt.Errorf("BuildV2Template: selection has no selected fields")
 	}
 	if opts.Selection.Profile.HasAny() && opts.Profile == nil {
-		return nil, fmt.Errorf("BuildV2Template: selection.profile is selected but no Profile source was provided")
+		return nil, nil, fmt.Errorf("BuildV2Template: selection.profile is selected but no Profile source was provided")
 	}
 	if opts.Selection.Stats.HasAny() && opts.Stats == nil {
-		return nil, fmt.Errorf("BuildV2Template: selection.stats is selected but no Stats source was provided")
+		return nil, nil, fmt.Errorf("BuildV2Template: selection.stats is selected but no Stats source was provided")
 	}
 	if opts.Selection.InventoryWorkspace.HasAny() && opts.InventoryWorkspace == nil {
-		return nil, fmt.Errorf("BuildV2Template: selection.inventory.workspace is selected but no InventoryWorkspace source was provided")
+		return nil, nil, fmt.Errorf("BuildV2Template: selection.inventory.workspace is selected but no InventoryWorkspace source was provided")
 	}
 	if opts.Selection.Equipment.HasAny() && opts.Equipment == nil {
-		return nil, fmt.Errorf("BuildV2Template: selection.equipment is selected but no Equipment source was provided")
+		return nil, nil, fmt.Errorf("BuildV2Template: selection.equipment is selected but no Equipment source was provided")
 	}
-	// Equipment is mutually exclusive with items / inventoryLayout /
-	// storageLayout in a create-from-character export. Equipment applies
-	// against items that already exist in the target's inventory; bundling
-	// it with the sections that add / reorder those items would promise an
-	// atomic "add then equip" the apply path cannot deliver (equipment is
-	// resolved before the items land in the workspace). Rejected here so a
-	// direct BuildV2Template caller is gated the same as the UI. Spells may
-	// coexist with equipment — they touch a disjoint section.
-	if opts.Selection.Equipment.HasAny() &&
-		(opts.Selection.Items.HasAny() || opts.Selection.InventoryLayout.HasAny() || opts.Selection.StorageLayout.HasAny()) {
-		return nil, fmt.Errorf("BuildV2Template: equipment cannot be combined with items / inventoryLayout / storageLayout (equipment applies against items already present in the target inventory)")
+	if opts.Selection.QuickSlots.HasAny() && opts.QuickSlots == nil {
+		return nil, nil, fmt.Errorf("BuildV2Template: selection.quickSlots is selected but no QuickSlots source was provided")
 	}
 	if opts.Selection.Items.HasAny() && opts.ItemsSource == nil {
-		return nil, fmt.Errorf("BuildV2Template: selection.items is selected but no ItemsSource was provided")
+		return nil, nil, fmt.Errorf("BuildV2Template: selection.items is selected but no ItemsSource was provided")
 	}
 	if (opts.Selection.InventoryLayout.HasAny() || opts.Selection.StorageLayout.HasAny()) && opts.ItemsSource == nil {
-		return nil, fmt.Errorf("BuildV2Template: selection.inventoryLayout / selection.storageLayout is selected but no ItemsSource was provided")
+		return nil, nil, fmt.Errorf("BuildV2Template: selection.inventoryLayout / selection.storageLayout is selected but no ItemsSource was provided")
 	}
 	if (opts.Selection.InventoryLayout.HasAny() || opts.Selection.StorageLayout.HasAny()) && !opts.Selection.Items.HasAny() {
-		return nil, fmt.Errorf("BuildV2Template: selection.inventoryLayout / selection.storageLayout require selection.items (layout entries reference items.entries.entryID)")
+		return nil, nil, fmt.Errorf("BuildV2Template: selection.inventoryLayout / selection.storageLayout require selection.items (layout entries reference items.entries.entryID)")
 	}
 	if opts.Selection.Spells.HasAny() {
 		if opts.EquippedSpellsRaw == nil {
-			return nil, fmt.Errorf("BuildV2Template: selection.spells is selected but no EquippedSpellsRaw source was provided")
+			return nil, nil, fmt.Errorf("BuildV2Template: selection.spells is selected but no EquippedSpellsRaw source was provided")
 		}
 		if len(opts.EquippedSpellsRaw) != SpellSlotCount {
-			return nil, fmt.Errorf("BuildV2Template: EquippedSpellsRaw length is %d, want %d", len(opts.EquippedSpellsRaw), SpellSlotCount)
+			return nil, nil, fmt.Errorf("BuildV2Template: EquippedSpellsRaw length is %d, want %d", len(opts.EquippedSpellsRaw), SpellSlotCount)
 		}
 		if opts.EquippedSpellsLimit < 0 || opts.EquippedSpellsLimit > SpellSlotCount {
-			return nil, fmt.Errorf("BuildV2Template: EquippedSpellsLimit is %d, want 0 or a value in [1,%d]", opts.EquippedSpellsLimit, SpellSlotCount)
+			return nil, nil, fmt.Errorf("BuildV2Template: EquippedSpellsLimit is %d, want 0 or a value in [1,%d]", opts.EquippedSpellsLimit, SpellSlotCount)
 		}
 	}
 
@@ -227,12 +229,19 @@ func BuildV2Template(opts ExportV2Options) (*BuildTemplate, error) {
 		}
 	}
 
+	if opts.Selection.QuickSlots.HasAny() {
+		outSections.QuickSlots = opts.QuickSlots
+		outSelection.QuickSlots = &SectionSelection{All: true}
+	}
+
+	var itemsReport *ItemsExportReport
 	if opts.Selection.Items.HasAny() {
-		items, invLayout, stoLayout, _ := buildItemsAndLayouts(
+		items, invLayout, stoLayout, report := buildItemsAndLayouts(
 			opts.ItemsSource,
 			opts.Selection.InventoryLayout.HasAny(),
 			opts.Selection.StorageLayout.HasAny(),
 		)
+		itemsReport = report
 		outSections.Items = items
 		outSelection.Items = &SectionSelection{All: true}
 		if opts.Selection.InventoryLayout.HasAny() {
@@ -246,7 +255,7 @@ func BuildV2Template(opts ExportV2Options) (*BuildTemplate, error) {
 	}
 
 	if !outSelection.HasAnySelected() {
-		return nil, fmt.Errorf("BuildV2Template: every per-field selection was dropped because the source had no matching values")
+		return nil, nil, fmt.Errorf("BuildV2Template: every per-field selection was dropped because the source had no matching values")
 	}
 
 	now := opts.Now
@@ -265,9 +274,9 @@ func BuildV2Template(opts ExportV2Options) (*BuildTemplate, error) {
 	}
 
 	if err := ValidateBuildTemplate(tpl); err != nil {
-		return nil, fmt.Errorf("BuildV2Template: built template failed validation: %w", err)
+		return nil, nil, fmt.Errorf("BuildV2Template: built template failed validation: %w", err)
 	}
-	return tpl, nil
+	return tpl, itemsReport, nil
 }
 
 // buildProfileSection copies set source fields whose selection key is
@@ -323,6 +332,11 @@ func buildProfileSection(src *ProfileSource, sel *SectionSelection) (*ProfileSec
 		v := *src.TalismanSlots
 		out.TalismanSlots = &v
 		emitted["talismanSlots"] = true
+	}
+	if sel.Selected("memoryStones") && src.MemoryStones != nil {
+		v := *src.MemoryStones
+		out.MemoryStones = &v
+		emitted["memoryStones"] = true
 	}
 	return out, emitted
 }

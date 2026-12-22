@@ -375,6 +375,10 @@ Decyzja: preview/apply **fail-closes** na `known=false`. User dostaje precyzyjny
 
 ## 10. Apply flow
 
+Okno Templates zapisuje szablony v1 i v2 bezpośrednio do postaci, patrz
+[spec/56, Zapis bezpośredni](56-templates-v2.md). Opisany niżej przepływ przez
+sesję zostaje w backendzie.
+
 ### 10.1. Kontrakt endpointów (Phase D)
 
 ```go

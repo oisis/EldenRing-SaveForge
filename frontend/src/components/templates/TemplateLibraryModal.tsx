@@ -10,6 +10,7 @@ import {
 } from '../../../wailsjs/go/main/App';
 import { application as main, templates } from '../../../wailsjs/go/models';
 import { useModalEscape } from './useModalEscape';
+import { ItemsApplyMode } from './ItemsApplyMode';
 
 // TemplateLibraryModal lists locally-stored build templates and exposes
 // the actions a user needs to manage them: preview, apply to workspace,
@@ -67,7 +68,7 @@ interface Props {
     // still drives onApply with sessionID exactly as before.
     charIndex?: number;
     saveLoaded?: boolean;
-    onApplyV2?: (entry: templates.LibraryTemplateEntry) => Promise<void> | void;
+    onApplyV2?: (entry: templates.LibraryTemplateEntry, replaceItems: boolean) => Promise<void> | void;
     // Phase 6 — v2 apply with editable overrides. Rendered as a second
     // button next to the existing Apply for v2 entries whose
     // selectedSections fall inside { profile, stats }. v1 entries never
@@ -103,6 +104,7 @@ export function TemplateLibraryModal({
     const [confirmDeleteID, setConfirmDeleteID] = useState<string>('');
     const [confirmApplyV2ID, setConfirmApplyV2ID] = useState<string>('');
     const [applyV2BusyID, setApplyV2BusyID] = useState<string>('');
+    const [replaceItems, setReplaceItems] = useState(false);
     const [editingID, setEditingID] = useState<string>('');
     const [editName, setEditName] = useState('');
     const [editDescription, setEditDescription] = useState('');
@@ -224,6 +226,7 @@ export function TemplateLibraryModal({
     };
 
     const onApplyV2Click = (entry: templates.LibraryTemplateEntry) => {
+        setReplaceItems(false);
         setConfirmApplyV2ID(entry.id);
     };
 
@@ -235,7 +238,7 @@ export function TemplateLibraryModal({
         if (!onApplyV2) return;
         setApplyV2BusyID(entry.id);
         try {
-            await onApplyV2(entry);
+            await onApplyV2(entry, replaceItems);
             // Close confirm only after the parent handler resolves
             // cleanly. On throw we leave the row open so the user can
             // react to the error (toast surfaced by the caller).
@@ -389,6 +392,7 @@ export function TemplateLibraryModal({
                                     selectedSections.includes('inventory.workspace') ||
                                     selectedSections.includes('equipment') ||
                                     selectedSections.includes('spells') ||
+                                    selectedSections.includes('quickSlots') ||
                                     hasItemsSection ||
                                     hasLayoutSection;
 
@@ -639,21 +643,29 @@ export function TemplateLibraryModal({
                                                     </div>
                                                 )}
                                                 <div className="text-warning-foreground">
-                                                    This will overwrite the selected profile/stat fields on the selected character.
+                                                    This will overwrite the listed sections on the selected character.
                                                 </div>
                                                 {selectedSections.includes('profile') && (
                                                     <div data-testid="library-apply-v2-class-skipped" className="text-muted-foreground italic">
                                                         Class changes are skipped in this phase.
                                                     </div>
                                                 )}
+                                                <ItemsApplyMode
+                                                    sections={selectedSections}
+                                                    replace={replaceItems}
+                                                    onChange={setReplaceItems}
+                                                    disabled={applyV2BusyID === entry.id}
+                                                />
                                                 {hasItemsSection && (
                                                     <>
-                                                        <div
-                                                            data-testid="library-apply-v2-items-mode"
-                                                            className="text-muted-foreground"
-                                                        >
-                                                            Items mode: <span className="font-bold">Add missing only</span> — existing items are preserved.
-                                                        </div>
+                                                        {!replaceItems && (
+                                                            <div
+                                                                data-testid="library-apply-v2-items-mode"
+                                                                className="text-muted-foreground"
+                                                            >
+                                                                Items mode: <span className="font-bold">Add missing only</span> — existing items are preserved.
+                                                            </div>
+                                                        )}
                                                         <div
                                                             data-testid="library-apply-v2-weapon-hint"
                                                             className="text-muted-foreground italic"
@@ -662,7 +674,7 @@ export function TemplateLibraryModal({
                                                         </div>
                                                     </>
                                                 )}
-                                                {hasLayoutSection && (
+                                                {hasLayoutSection && !replaceItems && (
                                                     <div
                                                         data-testid="library-apply-v2-layout-reorder-only"
                                                         className="text-muted-foreground space-y-0.5"
