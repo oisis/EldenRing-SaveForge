@@ -401,7 +401,7 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
             toast.success(`Applied "${sourceLabel}" to character slot ${charIndex + 1}.`);
             if ((result.skippedFields ?? []).includes('profile.class')) {
                 // toast() is the info channel in this codebase — see lib/toast.ts.
-                toast('Class was skipped in this phase.');
+                toast('The starting class was not changed.');
             }
             onCharacterTemplateApplied?.(charIndex);
             if (hasItems || hasLayout || (result.preview?.warnings?.length ?? 0) > 0) {
@@ -635,7 +635,7 @@ export function TemplatesShellModal({ onClose, charIndex, saveLoaded, onCharacte
                 : 'imported template';
             toast.success(`Applied ${label} to character slot ${charIndex + 1}.`);
             if ((result.skippedFields ?? []).includes('profile.class')) {
-                toast('Class was skipped in this phase.');
+                toast('The starting class was not changed.');
             }
             onCharacterTemplateApplied?.(charIndex);
             setImportedPreview(null);

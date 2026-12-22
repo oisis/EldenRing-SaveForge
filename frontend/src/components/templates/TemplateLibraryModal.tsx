@@ -299,9 +299,8 @@ export function TemplateLibraryModal({
                     <div className="min-w-0">
                         <h2 className="text-sm font-black uppercase tracking-wider">{title}</h2>
                         <p className="mt-1 text-[11px] text-muted-foreground">
-                            Saved templates from this device. Apply to workspace stages a RAM-only change — click
-                            <strong className="px-1">Save changes</strong>
-                            to persist.
+                            Templates saved on this device. Applying one changes the selected character directly, as a
+                            single undo step. The save file changes only when you click <strong>Save As</strong>.
                         </p>
                     </div>
                     <div className="flex flex-wrap items-center justify-center gap-2">
@@ -331,8 +330,8 @@ export function TemplateLibraryModal({
                     {empty && (
                         <div data-testid="library-empty" className="text-muted-foreground py-6 text-center space-y-2">
                             <div>
-                                Your local template library is empty. Export a template from the current workspace
-                                or drop <code>.json</code> templates into the templates folder, then click Refresh.
+                                Your local template library is empty. Create a template from the selected
+                                character or drop <code>.json</code> templates into the templates folder, then click Refresh.
                             </div>
                             {libraryPath && (
                                 <div data-testid="library-empty-path" className="text-[10px] font-mono break-all">
@@ -644,10 +643,11 @@ export function TemplateLibraryModal({
                                                 )}
                                                 <div className="text-warning-foreground">
                                                     This will overwrite the listed sections on the selected character.
+                                                    {hasItemsSection && ' Items follow the mode below.'}
                                                 </div>
                                                 {selectedSections.includes('profile') && (
                                                     <div data-testid="library-apply-v2-class-skipped" className="text-muted-foreground italic">
-                                                        Class changes are skipped in this phase.
+                                                        The starting class stays as it is. Use “Apply with overrides…” to change it.
                                                     </div>
                                                 )}
                                                 <ItemsApplyMode
@@ -663,14 +663,14 @@ export function TemplateLibraryModal({
                                                                 data-testid="library-apply-v2-items-mode"
                                                                 className="text-muted-foreground"
                                                             >
-                                                                Items mode: <span className="font-bold">Add missing only</span> — existing items are preserved.
+                                                                Items mode: <span className="font-bold">Add missing only</span>. Missing copies are added, stacks are filled up to the template's quantity, and nothing is removed.
                                                             </div>
                                                         )}
                                                         <div
                                                             data-testid="library-apply-v2-weapon-hint"
                                                             className="text-muted-foreground italic"
                                                         >
-                                                            Direct Apply uses template / default upgrade levels. Use “Apply with overrides…” to override weapon levels for newly added items.
+                                                            Weapons are added at the upgrade level saved in the template. Use “Apply with overrides…” to choose other weapon levels.
                                                         </div>
                                                     </>
                                                 )}
@@ -688,13 +688,13 @@ export function TemplateLibraryModal({
                                                             </div>
                                                         ) : (
                                                             <div>
-                                                                Layout reorders matching workspace items. Extras are preserved and appended; missing entries are skipped with warnings.
+                                                                Layout reorders the matching items the character has. Extras are preserved and appended; missing entries are skipped with warnings.
                                                             </div>
                                                         )}
                                                     </div>
                                                 )}
                                                 <div className="text-muted-foreground">
-                                                    Use Save/Write Save to persist changes to disk.
+                                                    The save file changes only when you click Save As.
                                                 </div>
                                                 <div className="mt-2 flex justify-end gap-2">
                                                     <button

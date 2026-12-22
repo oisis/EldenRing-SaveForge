@@ -145,8 +145,8 @@ export function WeaponLevelOverridePanel({ onChange, disabled }: WeaponLevelOver
                         </p>
                     )}
                     <p className="text-[10px] text-muted-foreground italic">
-                        Applied AFTER the template's own upgrade values, only to weapons added by this apply.
-                        Leave a field empty to skip that class.
+                        Replaces the upgrade level saved in the template. Weapons the character already has keep their level.
+                        Leave a field empty to use the template's level for that type.
                     </p>
                 </div>
             )}

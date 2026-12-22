@@ -148,7 +148,7 @@ export function ImportTemplatePreviewModal({
                     : selectedSections.length === 0
                         ? 'No sections selected.'
                         : v2HasUnsupportedSection
-                            ? 'Unsupported v2 sections — apply is available only for profile, stats, inventory.workspace, equipment, spells, items, inventoryLayout, and storageLayout in this phase.'
+                            ? 'Unsupported v2 sections — apply is available only for profile, stats, inventory.workspace, equipment, spells, items, inventoryLayout, storageLayout, and quickSlots.'
                             : '';
     // Phase 8D.2 — `items` section apply visibility helpers.
     const itemsSectionSelected = selectedSections.includes('items');
@@ -290,7 +290,7 @@ export function ImportTemplatePreviewModal({
                                             >
                                                 {replaceItems
                                                     ? 'Items: apply supported (replace).'
-                                                    : 'Items: apply supported (add missing only).'}
+                                                    : "Items: apply supported (add missing only). Missing copies are added, stacks are filled up to the template's quantity, and nothing is removed."}
                                                 {hasLayoutAlongsideItems && !replaceItems
                                                     ? ' Missing items are added first, then layout is applied (reorder-only).'
                                                     : ''}
@@ -300,7 +300,7 @@ export function ImportTemplatePreviewModal({
                                                     data-testid="import-preview-items-weapon-hint"
                                                     className="text-[10px] text-muted-foreground italic"
                                                 >
-                                                    Direct Apply uses template/default upgrade levels for newly added weapons. Use “Apply with overrides…” to override standard (+0–25) or somber (+0–10) levels.
+                                                    “Apply to character” uses the upgrade level saved in the template for newly added weapons. Use “Apply with overrides…” to choose another standard (+0–25) or somber (+0–10) level.
                                                 </div>
                                             )}
                                         </>
@@ -312,7 +312,7 @@ export function ImportTemplatePreviewModal({
                                         >
                                             <div>Layout apply is reorder-only.</div>
                                             <div className="text-muted-foreground">
-                                                It reorders matching existing workspace items. It does
+                                                It reorders the matching items the character has. It does
                                                 not add, remove, or replace items.
                                             </div>
                                             <div className="text-muted-foreground">

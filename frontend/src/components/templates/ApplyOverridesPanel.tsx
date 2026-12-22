@@ -951,7 +951,7 @@ export function ApplyOverridesModal({
                                     <>
                                         <span className="font-bold">Add missing only</span>
                                         <span className="text-muted-foreground">
-                                            {' '}— inserts template items the character does not already own. Nothing is deleted or replaced.
+                                            {' '}adds the copies the character is missing and fills stacks up to the template's quantity. Nothing is removed.
                                         </span>
                                     </>
                                 )}

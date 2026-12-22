@@ -1003,7 +1003,7 @@ describe('TemplateLibraryModal — Phase 8D.2 items entries', () => {
         await screen.findByTestId('library-apply-v2-confirm');
         const layoutCopy = screen.getByTestId('library-apply-v2-layout-reorder-only');
         expect(layoutCopy).toHaveTextContent(/Reorder only/i);
-        expect(layoutCopy).toHaveTextContent(/reorders matching workspace items/i);
+        expect(layoutCopy).toHaveTextContent(/reorders the matching items the character has/i);
         expect(layoutCopy).toHaveTextContent(/Extras are preserved/i);
         expect(layoutCopy).toHaveTextContent(/skipped with warnings/i);
         // Layout-only entries do NOT show the items mode banner.

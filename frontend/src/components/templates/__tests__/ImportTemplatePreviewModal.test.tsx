@@ -1058,7 +1058,7 @@ describe('ImportTemplatePreviewModal — Phase 7d.4 spells section', () => {
         expect(btn).toBeDisabled();
         expect(btn).toHaveAttribute(
             'title',
-            'Unsupported v2 sections — apply is available only for profile, stats, inventory.workspace, equipment, spells, items, inventoryLayout, and storageLayout in this phase.',
+            'Unsupported v2 sections — apply is available only for profile, stats, inventory.workspace, equipment, spells, items, inventoryLayout, storageLayout, and quickSlots.',
         );
     });
 });
