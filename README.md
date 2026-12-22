@@ -1,31 +1,109 @@
-# Elden Ring SaveForge
-
-Desktop application for editing Elden Ring save files (`.sl2` / `memory.dat`). Built with [Wails v2](https://wails.io/) (Go backend + React/TypeScript frontend).
-
-## Screenshots
-
 <p align="center">
-  <a href="docs/screenshots/2.png"><img src="docs/screenshots/2.png" width="49%" alt="Character - stats and profile"/></a>
-  <a href="docs/screenshots/1.png"><img src="docs/screenshots/1.png" width="49%" alt="Appearance presets gallery"/></a>
-</p>
-<p align="center">
-  <a href="docs/screenshots/5.png"><img src="docs/screenshots/5.png" width="49%" alt="Item Database - weapons grid"/></a>
-  <a href="docs/screenshots/3.png"><img src="docs/screenshots/3.png" width="49%" alt="Inventory list"/></a>
-</p>
-<p align="center">
-  <a href="docs/screenshots/4.png"><img src="docs/screenshots/4.png" width="49%" alt="Item Database - list view with favorites"/></a>
-  <a href="docs/screenshots/6.png"><img src="docs/screenshots/6.png" width="49%" alt="World - map reveal and Sites of Grace"/></a>
-</p>
-<p align="center">
-  <a href="docs/screenshots/7.png"><img src="docs/screenshots/7.png" width="49%" alt="World - unlocks and progression"/></a>
-  <a href="docs/screenshots/8.png"><img src="docs/screenshots/8.png" width="49%" alt="Advanced - NetworkParam tuning"/></a>
-</p>
-<p align="center">
-  <a href="docs/screenshots/9.png"><img src="docs/screenshots/9.png" width="49%" alt="Tools - templates, diagnostics, conversion, console"/></a>
-  <a href="docs/screenshots/10.png"><img src="docs/screenshots/10.png" width="49%" alt="Tools - deploy, safety profile, save management"/></a>
+  <img src="build/appicon.png" width="128" alt="Elden Ring SaveForge icon"/>
 </p>
 
-## Features
+<h1 align="center">Elden Ring SaveForge</h1>
+
+<p align="center">
+  Edit your Elden Ring character, try new builds and share them with friends.<br/>
+  Works with PC and PS4 saves on Windows, macOS and Linux. Free and open source.
+</p>
+
+<p align="center">
+  <a href="https://github.com/oisis/EldenRing-SaveForge/releases/latest"><img src="https://img.shields.io/badge/Download-latest_version-2ea44f?style=for-the-badge" alt="Download the latest version"/></a>
+  <a href="https://discord.gg/Ur2XhwqM9e"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Discord"/></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/oisis/EldenRing-SaveForge/releases/latest"><img src="https://img.shields.io/github/v/release/oisis/EldenRing-SaveForge?label=version" alt="Latest version"/></a>
+  <a href="https://github.com/oisis/EldenRing-SaveForge/releases"><img src="https://img.shields.io/github/downloads/oisis/EldenRing-SaveForge/total" alt="Total downloads"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/oisis/EldenRing-SaveForge" alt="License"/></a>
+</p>
+
+<p align="center">
+  <a href="docs/screenshots/1.png"><img src="docs/screenshots/1.png" width="90%" alt="Appearance presets in Elden Ring SaveForge"/></a>
+</p>
+
+## What you can do
+
+- Share a whole character, only its inventory or storage, or just the equipped build. A friend applies your file in one step and can undo it.
+- Add weapons, armor, talismans, spells and other items from a searchable database of about 3,000 entries with icons, then set upgrades, affinities and Ashes of War.
+- Change attributes, level, runes, NG+ cycle and starting class, or pick one of 20 ready-made looks.
+- Reveal the map and unlock Sites of Grace, Summoning Pools, gestures and cookbooks, including Shadow of the Erdtree.
+- Convert a PS4 save to PC or a PC save to PS4.
+- Scan a save for inventory problems and repair the ones SaveForge knows how to fix.
+
+## Quick start
+
+1. Download the zip for your system from the [latest release](https://github.com/oisis/EldenRing-SaveForge/releases/latest) and unpack it.
+2. Close Elden Ring and start SaveForge.
+3. Click Open Save and pick your save file.
+4. Choose a character and make your changes. On the Character tab, click Apply Changes when you are done.
+5. Click Save As and select where to write the file. Your save on disk stays the same until then.
+
+You can also look through the item database and the appearance presets without opening a save.
+
+### Where is my save?
+
+Windows:
+
+```text
+%APPDATA%\EldenRing\<Steam ID>\ER0000.sl2
+```
+
+Steam Deck:
+
+```text
+/home/deck/.local/share/Steam/steamapps/compatdata/1245620/pfx/drive_c/users/steamuser/AppData/Roaming/EldenRing/<Steam ID>/ER0000.sl2
+```
+
+PS4: you need a decrypted `memory.dat`. SaveForge does not copy saves from or to the console.
+
+### First start
+
+The app is not signed with a paid developer certificate, so your system may stop it the first time.
+
+- Windows: in the SmartScreen window click More info, then Run anyway.
+- macOS (Apple Silicon only): try to open the app once, then go to System Settings > Privacy & Security and click Open Anyway.
+- Linux: make the AppImage executable with `chmod +x`. It needs GTK 3 and WebKitGTK 4.1 from your distribution.
+
+## Is it safe?
+
+Before SaveForge overwrites a file, it puts a dated copy next to it and keeps the 10 newest. You can undo the last 5 changes to a character. Keep your own copy of an important save as well.
+
+Playing online with an edited save can get your account banned. SaveForge starts in the Safe profile, which hides cut and ban-risk items and asks before risky actions, but no setting can rule a ban out. Play edited saves offline if you want to avoid the risk. The Chaos profile shows every item, and using it online is practically a guaranteed ban.
+
+| Save | File | Status |
+|---|---|---|
+| PC (Steam) | `ER0000.sl2` | Supported, encrypted (AES-128-CBC) or not |
+| PS4 | `memory.dat` | Supported |
+| PS4 to PC conversion | Tools > Convert Format | Supported, asks for your Steam ID |
+| PC to PS4 conversion | Tools > Convert Format | Available, not yet tested on a console |
+
+## More screenshots
+
+<details>
+<summary>Show the gallery</summary>
+
+<p align="center">
+  <a href="docs/screenshots/5.png"><img src="docs/screenshots/5.png" width="49%" alt="Item Database, grid view"/></a>
+  <a href="docs/screenshots/4.png"><img src="docs/screenshots/4.png" width="49%" alt="Item Database, list view"/></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/2.png"><img src="docs/screenshots/2.png" width="49%" alt="Character profile and attributes"/></a>
+  <a href="docs/screenshots/6.png"><img src="docs/screenshots/6.png" width="49%" alt="World, map and Sites of Grace"/></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/8.png"><img src="docs/screenshots/8.png" width="49%" alt="Advanced, network settings"/></a>
+  <a href="docs/screenshots/9.png"><img src="docs/screenshots/9.png" width="49%" alt="Diagnostics, repair window"/></a>
+</p>
+
+</details>
+
+## All features
+
+<details>
+<summary>Show the full list</summary>
 
 **Save file support**
 - PC (Steam `.sl2`) and PS4 (`memory.dat`) - read, edit, write
@@ -89,14 +167,15 @@ Desktop application for editing Elden Ring save files (`.sl2` / `memory.dat`). B
 - Favorite item manager and in-app operation console
 - Theme, column visibility, Steam ID editing for PC saves, and debug-mode controls
 
-## Supported Platforms
+</details>
 
-| Save Format | File | Encryption | Status |
-|---|---|---|---|
-| PC (Steam) | `ER0000.sl2` | None, or AES-128-CBC | Supported |
-| PS4 | `memory.dat` | None | Supported |
+## Help and feedback
 
-## Building
+Ask questions and share builds on [Discord](https://discord.gg/Ur2XhwqM9e), or report a bug in [Issues](https://github.com/oisis/EldenRing-SaveForge/issues). Tools > Diagnostic Logs exports a log for support without the contents of your save.
+
+## For developers
+
+SaveForge is a [Wails v2](https://wails.io/) app with a Go backend and a React/TypeScript frontend.
 
 Requirements: Go 1.25+, Node.js 20+, [Wails CLI v2.15+](https://wails.io/docs/gettingstarted/installation)
 
@@ -114,7 +193,8 @@ make dev
 make test
 ```
 
-## Development
+<details>
+<summary>Project structure</summary>
 
 ```
 .
@@ -132,7 +212,9 @@ make test
 └── Makefile
 ```
 
-## Documentation
+</details>
+
+### Documentation
 
 - [SL2 Binary Format Specification](docs/sl2-binary-format-spec.md) - full technical spec of the `.sl2` save file format (offsets, structures, crypto, checksums)
 - [Roadmap](docs/ROADMAP.md) - planned features and progress
@@ -142,18 +224,15 @@ make test
 
 This project builds on the reverse-engineering work of others:
 
-- [er-save-manager](https://github.com/Hapfel1/er-save-manager) by Hapfel — save-file parser structures and game-data tables.
-- [ER-Save-Editor](https://github.com/ClayAmore/ER-Save-Editor) by ClayAmore — save-slot structure and offset references.
+- [er-save-manager](https://github.com/Hapfel1/er-save-manager) by Hapfel: save-file parser structures and game-data tables.
+- [ER-Save-Editor](https://github.com/ClayAmore/ER-Save-Editor) by ClayAmore: save-slot structure and offset references.
 
 Thank you to both authors.
 
 ## License
 
-This project is not affiliated with FromSoftware or Bandai Namco.
+SaveForge is released under the [GPL-3.0 license](LICENSE). It is not affiliated with FromSoftware or Bandai Namco.
 
 Portions of this project are derived from third-party MIT-licensed code. See
 [THIRD-PARTY-NOTICES.md](docs/THIRD-PARTY-NOTICES.md) for the required license
 notices and attributions.
-
-## Contact:
-- [Discord](https://discord.gg/Ur2XhwqM9e)
