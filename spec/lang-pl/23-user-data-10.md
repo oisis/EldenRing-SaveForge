@@ -123,7 +123,7 @@ Duży blok danych systemu menu — ustawienia HUD, preferencje wyświetlania, qu
 - **ProfileSummary**: po edycji imienia/levelu w slocie TRZEBA zaktualizować też tutaj
 - **Active Slots**: po dodaniu/usunięciu postaci trzeba zaktualizować
 - **MD5**: po modyfikacji UserData10 na PC — przeliczyć checksum
-- **Konwersja platform**: offsety Active Slots i ProfileSummary są RÓŻNE — błędny offset = uszkodzony save
+- **Konwersja platform**: układ jest taki sam na obu platformach; różnią się tylko Steam ID i MD5 (tylko PC)
 
 ---
 

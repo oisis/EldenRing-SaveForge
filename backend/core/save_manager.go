@@ -199,7 +199,7 @@ const UnsupportedContainerCode = "ERR_UNSUPPORTED_CONTAINER"
 // ErrUnsupportedContainer is returned by LoadSave when the input container is
 // not an unambiguous native save (raw BND4 for PC, raw PS4 magic for PS4).
 // User-facing so the frontend can explain why the file was not opened.
-var ErrUnsupportedContainer = fmt.Errorf("%s: this file's save format could not be identified safely (not a native PC or PS4 save). It will not be opened, to avoid writing it back in the wrong platform format. Format conversion is currently unavailable", UnsupportedContainerCode)
+var ErrUnsupportedContainer = fmt.Errorf("%s: this file's save format could not be identified safely (not a native PC or PS4 save). It will not be opened, to avoid writing it back in the wrong platform format. It cannot be converted either", UnsupportedContainerCode)
 
 // ClassifyContainer returns the platform of an unambiguous native save
 // container, or "" when the container is ambiguous/unsupported. Detection is
@@ -377,18 +377,22 @@ func slotSteamIDFieldOffset(slot *SaveSlot) (int, error) {
 }
 
 // syncActiveSlotSteamIDs propagates s.SteamID into every active slot's own
-// SteamID field. PC target only: PS4 saves carry no Steam identity, so an
-// untouched PS4 save and a PC→PS4 conversion both skip this — a PC-only value
-// is never written into a PS4 slot.
+// SteamID field. PC target only: PS4 saves carry no Steam identity, so a PC-only
+// value is never written into a PS4 slot. ConvertTo clears it for PC→PS4.
+func (s *SaveFile) syncActiveSlotSteamIDs() error {
+	if s.Platform != PlatformPC {
+		return nil
+	}
+	return s.writeActiveSlotSteamIDs(s.SteamID)
+}
+
+// writeActiveSlotSteamIDs stores id in every active slot.
 //
 // Fail-closed and atomic in memory: it resolves and range-checks every active
 // slot's offset first, and only writes once all offsets are known-good. A
 // parser failure on any active slot aborts before a single byte changes, so the
 // in-memory save is never left partially synced.
-func (s *SaveFile) syncActiveSlotSteamIDs() error {
-	if s.Platform != PlatformPC {
-		return nil
-	}
+func (s *SaveFile) writeActiveSlotSteamIDs(id uint64) error {
 	type target struct {
 		slot int
 		off  int
@@ -405,8 +409,8 @@ func (s *SaveFile) syncActiveSlotSteamIDs() error {
 		targets = append(targets, target{i, off})
 	}
 	for _, t := range targets {
-		binary.LittleEndian.PutUint64(s.Slots[t.slot].Data[t.off:t.off+8], s.SteamID)
-		s.Slots[t.slot].SteamID = s.SteamID
+		binary.LittleEndian.PutUint64(s.Slots[t.slot].Data[t.off:t.off+8], id)
+		s.Slots[t.slot].SteamID = id
 	}
 	return nil
 }

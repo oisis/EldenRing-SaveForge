@@ -123,7 +123,7 @@ A large block of menu-system data — HUD settings, display preferences, quick-s
 - **ProfileSummary**: after editing name/level in the slot it MUST be updated here too
 - **Active Slots**: must be updated after adding/removing a character
 - **MD5**: after modifying UserData10 on PC — recompute the checksum
-- **Platform conversion**: Active Slots and ProfileSummary offsets are DIFFERENT — a wrong offset = corrupted save
+- **Platform conversion**: the layout is the same on both platforms; only the Steam ID and the MD5 (PC only) differ
 
 ---
 

@@ -109,6 +109,19 @@ key, the connection stops before login and a dialog shows both fingerprints.
 Expect it after reinstalling the system on the device: choose "Trust new key"
 and repeat the action. Changing the address of a target clears its stored key.
 
+### feat(convert): convert saves between PS4 and PC again
+
+Tools → Convert Format works in both directions. It had been disabled since
+1.3.0, and its PC output was encrypted, so SaveForge itself refused to open it.
+The file is now written unencrypted, the way the game stores it.
+
+- PS4 to PC asks for the Steam ID and writes it to every character.
+- PC to PS4 clears the Steam ID, as in native PS4 saves. A PC save with wrong
+  checksums is refused, because a PS4 file could not show the damage.
+- An existing destination file is backed up first.
+- The conversion clears the Shadow of the Erdtree entry flag, so a character
+  also loads on an account without the DLC.
+
 ### fix(save): refuse a truncated PC save
 
 A PC file cut off inside its last section used to load with incomplete

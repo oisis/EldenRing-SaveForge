@@ -29,7 +29,7 @@ Trzy struktury identyfikujące wersję gry i platformę.
 
 - Tylko PC — na PS4 ta wartość jest 0 lub ignorowana
 - Przy konwersji PS4→PC: trzeba wpisać prawidłowy Steam ID
-- Przy konwersji PC→PS4: ignorowana
+- Przy konwersji PC→PS4: trzeba wpisać 0, tak jak w natywnych save PS4
 
 ---
 

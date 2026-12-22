@@ -1,8 +1,8 @@
 package application
 
 import (
-	"crypto/rand"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 
@@ -18,7 +18,7 @@ type ConversionInfo struct {
 
 // PrepareConversion opens a file-picker dialog and returns the selected save's
 // path and detected platform ("PC" or "PS4"). The file is not loaded into
-// memory; platform detection reads only the first 4 magic bytes.
+// memory; platform detection reads only the container magic.
 func (a *App) PrepareConversion() (*ConversionInfo, error) {
 	a.journalLog(levelInfo, "save_conversion_source_requested", "save conversion source requested")
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
@@ -52,8 +52,8 @@ func (a *App) PrepareConversion() (*ConversionInfo, error) {
 
 // ExecuteConversion loads sourcePath into a local variable (never touching
 // a.save), converts it to targetPlatform, opens a save-file dialog and writes
-// the result. steamIDStr is applied only when targetPlatform == "PC"; pass ""
-// for PC→PS4 conversions.
+// the result. An existing destination is backed up first. steamIDStr is applied
+// only when targetPlatform == "PC"; pass "" for PC→PS4 conversions.
 func (a *App) ExecuteConversion(sourcePath string, targetPlatform string, steamIDStr string) (string, error) {
 	fields := []diagnosticField{field("target_platform", targetPlatform)}
 	if name := safeSaveFileName(sourcePath); name != "" {
@@ -66,32 +66,24 @@ func (a *App) ExecuteConversion(sourcePath string, targetPlatform string, steamI
 		return "", fmt.Errorf("failed to load source save: %w", err)
 	}
 
-	switch targetPlatform {
-	case "PC":
-		steamID, err := strconv.ParseUint(steamIDStr, 10, 64)
+	var steamID uint64
+	defaultName := "memory.dat"
+	if targetPlatform == string(core.PlatformPC) {
+		defaultName = "ER0000.sl2"
+		steamID, err = strconv.ParseUint(steamIDStr, 10, 64)
 		if err != nil {
 			a.journalLog(levelError, "save_conversion_failed", "save conversion failed", field("stage", "steam_id"))
 			return "", fmt.Errorf("invalid Steam ID: %w", err)
 		}
-		iv := make([]byte, 16)
-		if _, err := rand.Read(iv); err != nil {
-			a.journalLog(levelError, "save_conversion_failed", "save conversion failed", field("stage", "iv"))
-			return "", fmt.Errorf("failed to generate IV: %w", err)
-		}
-		save.Platform = core.PlatformPC
-		save.Encrypted = true
-		save.IV = iv
-		save.SteamID = steamID // flushMetadata writes this to UserData10
-	case "PS4":
-		save.Platform = core.PlatformPS
-		save.Encrypted = false
-	default:
-		a.journalLog(levelError, "save_conversion_failed", "save conversion failed", field("stage", "target_platform"))
-		return "", fmt.Errorf("unknown target platform: %s", targetPlatform)
+	}
+	if err := save.ConvertTo(core.Platform(targetPlatform), steamID); err != nil {
+		a.journalLog(levelError, "save_conversion_failed", "save conversion failed", field("stage", "convert"))
+		return "", err
 	}
 
 	destPath, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title: "Save Converted File",
+		Title:           "Save Converted File",
+		DefaultFilename: defaultName,
 		Filters: []runtime.FileFilter{
 			{DisplayName: "Elden Ring Save (*.sl2;*.dat)", Pattern: "*.sl2;*.dat"},
 			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
@@ -106,9 +98,9 @@ func (a *App) ExecuteConversion(sourcePath string, targetPlatform string, steamI
 		return "", fmt.Errorf("no destination selected")
 	}
 
-	if err := save.SaveFile(destPath); err != nil {
+	if err := writeConvertedSave(save, destPath); err != nil {
 		a.journalLog(levelError, "save_conversion_failed", "save conversion failed", field("stage", "write"))
-		return "", fmt.Errorf("failed to write converted save: %w", err)
+		return "", err
 	}
 	completed := []diagnosticField{field("target_platform", targetPlatform)}
 	if name := safeSaveFileName(destPath); name != "" {
@@ -118,8 +110,23 @@ func (a *App) ExecuteConversion(sourcePath string, targetPlatform string, steamI
 	return destPath, nil
 }
 
-// peekSavePlatform reads the first 4 bytes of path to detect the save format.
-// "BND4" magic → PC; anything else → PS4.
+// writeConvertedSave writes save to path and keeps a backup of the file it replaces.
+func writeConvertedSave(save *core.SaveFile, path string) error {
+	if _, err := os.Stat(path); err == nil {
+		if _, err := core.CreateBackup(path); err != nil {
+			return fmt.Errorf("backup failed, conversion aborted: %w", err)
+		}
+		if err := core.PruneBackups(path, 10); err != nil {
+			fmt.Printf("Warning: failed to prune old backups: %v\n", err)
+		}
+	}
+	if err := save.SaveFile(path); err != nil {
+		return fmt.Errorf("failed to write converted save: %w", err)
+	}
+	return nil
+}
+
+// peekSavePlatform reads the container magic of path to detect the save format.
 func peekSavePlatform(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -128,11 +135,12 @@ func peekSavePlatform(path string) (string, error) {
 	defer f.Close()
 
 	magic := make([]byte, 4)
-	if _, err := f.Read(magic); err != nil {
+	if _, err := io.ReadFull(f, magic); err != nil {
 		return "", fmt.Errorf("cannot read magic bytes: %w", err)
 	}
-	if string(magic) == "BND4" {
-		return "PC", nil
+	platform := core.ClassifyContainer(magic)
+	if platform == "" {
+		return "", core.ErrUnsupportedContainer
 	}
-	return "PS4", nil
+	return string(platform), nil
 }

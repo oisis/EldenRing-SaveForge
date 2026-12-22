@@ -985,7 +985,7 @@ function App() {
                     <div className="space-y-2 text-[10px] text-muted-foreground leading-relaxed">
                         <p>The file was <span className="text-foreground font-black">not opened</span>. Any save currently open remains unchanged.</p>
                         <p>SaveForge will not rewrite it because the platform/container could not be identified safely.</p>
-                        <p>Format conversion is currently unavailable.</p>
+                        <p>Format conversion is currently unavailable for this file.</p>
                         <p>Please use a native PC (BND4) save or a native PlayStation save file.</p>
                     </div>
                     <div className="flex justify-end">

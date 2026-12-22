@@ -56,7 +56,7 @@ import { SafetyModeProvider } from '../state/safetyMode';
 import { FavoritesProvider } from '../state/favorites';
 import type { SafetyProfile } from '../state/safetyProfile';
 import toast from '../lib/toast';
-import { DiagnosticRecoveryStatus, ExportDiagnosticLog, GetSteamIDString, PrepareConversion, SetSteamIDFromString } from '../../wailsjs/go/main/App';
+import { DiagnosticRecoveryStatus, ExecuteConversion, ExportDiagnosticLog, GetSteamIDString, PrepareConversion, SetSteamIDFromString } from '../../wailsjs/go/main/App';
 
 // jsdom here has no localStorage; SettingsTab reads it for the Full Chaos toggle.
 const lsStore: Record<string, string> = {};
@@ -244,16 +244,18 @@ describe('SettingsTab tools', () => {
     });
 });
 
-describe('SettingsTab Convert Format (disabled)', () => {
+describe('SettingsTab Convert Format', () => {
     beforeEach(() => {
         (PrepareConversion as ReturnType<typeof vi.fn>).mockReset();
+        (ExecuteConversion as ReturnType<typeof vi.fn>).mockReset().mockResolvedValue('/out');
     });
 
-    it('renders Convert Format disabled with an unavailable tooltip', () => {
-        renderSettings();
-        const btn = screen.getByRole('button', { name: /Convert Format/i });
-        expect(btn).toBeDisabled();
-        expect(btn).toHaveAttribute('title', 'Format conversion is currently unavailable');
+    const convertButton = () => screen.getByRole('button', { name: /Convert Format/i });
+
+    it('is available, also without a loaded save', () => {
+        renderSteamIdSettings(null, 0);
+        expect(convertButton()).toBeEnabled();
+        expect(convertButton()).toHaveAttribute('title', 'Convert a save file between PS4 and PC');
     });
 
     it('placed at the end of the Tools action list', () => {
@@ -266,10 +268,37 @@ describe('SettingsTab Convert Format (disabled)', () => {
         }
     });
 
-    it('cannot invoke the conversion flow when clicked', () => {
+    it('converts PS4 to PC only with a valid Steam ID', async () => {
+        vi.mocked(PrepareConversion).mockResolvedValue({ path: '/in/memory.dat', platform: 'PS4' } as never);
         renderSettings();
-        fireEvent.click(screen.getByRole('button', { name: /Convert Format/i }));
-        expect(PrepareConversion).not.toHaveBeenCalled();
+        fireEvent.click(convertButton());
+        const input = await screen.findByPlaceholderText('76561200107749375');
+        const submit = screen.getByRole('button', { name: 'Convert' });
+
+        fireEvent.change(input, { target: { value: 'not a number' } });
+        fireEvent.click(submit);
+        expect(ExecuteConversion).not.toHaveBeenCalled();
+
+        fireEvent.change(input, { target: { value: '76561200107749375' } });
+        fireEvent.click(submit);
+        await waitFor(() => expect(ExecuteConversion).toHaveBeenCalledWith('/in/memory.dat', 'PC', '76561200107749375'));
+        await waitFor(() => expect(convertButton()).toBeEnabled());
+    });
+
+    it('converts PC to PS4 without asking for a Steam ID', async () => {
+        vi.mocked(PrepareConversion).mockResolvedValue({ path: '/in/ER0000.sl2', platform: 'PC' } as never);
+        renderSettings();
+        fireEvent.click(convertButton());
+        await waitFor(() => expect(ExecuteConversion).toHaveBeenCalledWith('/in/ER0000.sl2', 'PS4', ''));
+        expect(screen.queryByText('Steam ID Required')).not.toBeInTheDocument();
+    });
+
+    it('a cancelled file choice starts no conversion', async () => {
+        vi.mocked(PrepareConversion).mockRejectedValue('no file selected');
+        renderSettings();
+        fireEvent.click(convertButton());
+        await waitFor(() => expect(convertButton()).toBeEnabled());
+        expect(ExecuteConversion).not.toHaveBeenCalled();
     });
 });
 

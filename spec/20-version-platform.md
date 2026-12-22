@@ -29,7 +29,7 @@ Three structures identifying the game version and the platform.
 
 - PC only — on PS4 this value is 0 or ignored
 - On PS4→PC conversion: a valid Steam ID must be written
-- On PC→PS4 conversion: ignored
+- On PC→PS4 conversion: write 0, as native PS4 saves do
 
 ---
 

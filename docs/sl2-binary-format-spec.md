@@ -509,7 +509,7 @@ The `.sl2` file on PC is normally saved as plaintext BND4. The AES-128-CBC encry
 
 - PS4: never
 - Steam Deck: save is plaintext `.sl2`
-- PS4→PC conversion: our editor generates a random IV and encrypts — this is correct for Windows Steam, but unnecessary for Steam Deck
+- PS4→PC conversion: write plaintext BND4, as the game does
 
 ---
 
