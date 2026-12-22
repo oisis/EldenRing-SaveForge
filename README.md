@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/1.png"><img src="docs/screenshots/1.png" width="90%" alt="Appearance presets in Elden Ring SaveForge"/></a>
+  <img src="docs/screenshots/demo.gif" width="90%" alt="Tour of Elden Ring SaveForge: item database, build templates, equipment, appearance presets, Sites of Grace, attributes and save conversion"/>
 </p>
 
 ## What you can do
@@ -86,16 +86,20 @@ Playing online with an edited save can get your account banned. SaveForge starts
 <summary>Show the gallery</summary>
 
 <p align="center">
-  <a href="docs/screenshots/5.png"><img src="docs/screenshots/5.png" width="49%" alt="Item Database, grid view"/></a>
-  <a href="docs/screenshots/4.png"><img src="docs/screenshots/4.png" width="49%" alt="Item Database, list view"/></a>
+  <a href="docs/screenshots/item-database.png"><img src="docs/screenshots/item-database.png" width="49%" alt="Item Database"/></a>
+  <a href="docs/screenshots/equipment.png"><img src="docs/screenshots/equipment.png" width="49%" alt="Equipment, quick slots and spells"/></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/2.png"><img src="docs/screenshots/2.png" width="49%" alt="Character profile and attributes"/></a>
-  <a href="docs/screenshots/6.png"><img src="docs/screenshots/6.png" width="49%" alt="World, map and Sites of Grace"/></a>
+  <a href="docs/screenshots/sort-order.png"><img src="docs/screenshots/sort-order.png" width="49%" alt="Sort Order for inventory and storage"/></a>
+  <a href="docs/screenshots/create-template.png"><img src="docs/screenshots/create-template.png" width="49%" alt="Create a build template"/></a>
 </p>
 <p align="center">
-  <a href="docs/screenshots/8.png"><img src="docs/screenshots/8.png" width="49%" alt="Advanced, network settings"/></a>
-  <a href="docs/screenshots/9.png"><img src="docs/screenshots/9.png" width="49%" alt="Diagnostics, repair window"/></a>
+  <a href="docs/screenshots/character.png"><img src="docs/screenshots/character.png" width="49%" alt="Character profile and attributes"/></a>
+  <a href="docs/screenshots/appearance-presets.png"><img src="docs/screenshots/appearance-presets.png" width="49%" alt="Appearance presets"/></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/sites-of-grace.png"><img src="docs/screenshots/sites-of-grace.png" width="49%" alt="Sites of Grace"/></a>
+  <a href="docs/screenshots/convert-format.png"><img src="docs/screenshots/convert-format.png" width="49%" alt="PS4 to PC conversion"/></a>
 </p>
 
 </details>
