@@ -54,6 +54,7 @@ func TestBinaryAddAndReload(t *testing.T) {
 	acqSortIdBefore := slot.Inventory.NextAcquisitionSortId
 	nextEquipIdxBefore := slot.Inventory.NextEquipIndex
 	nextEquipIdxOff := slot.Inventory.NextEquipIndexOff()
+	rawAcqBefore := binary.LittleEndian.Uint32(slot.Data[slot.Inventory.nextAcqSortIdOff:])
 
 	t.Logf("BEFORE: common_item_count=%d NextAcqSortId=%d NextEquipIdx=%d (off=0x%X)",
 		countBefore, acqSortIdBefore, nextEquipIdxBefore, nextEquipIdxOff)
@@ -93,17 +94,17 @@ func TestBinaryAddAndReload(t *testing.T) {
 	// mark+2. nextAcquisitionWriteIndex parity-stabilizes the mark first.
 	acqMark := nextAcquisitionWriteIndex(acqSortIdBefore, InvEquipReservedMax+2)
 	acqIdxUsed := acqMark + 1 // the value written to the new record
-	if acqSortIdAfterBin != acqIdxUsed+1 {
-		t.Errorf("NextAcqSortId: got %d, want %d", acqSortIdAfterBin, acqIdxUsed+1)
+	// The save holds the next free bucket (Index/2 + 1), and never a lower value
+	// than before.
+	if want := max(rawAcqBefore, acqIdxUsed/2+1); acqSortIdAfterBin != want {
+		t.Errorf("NextAcqSortId: got %d, want %d", acqSortIdAfterBin, want)
 	}
 
-	// T050/T210: a genuinely new Inventory.CommonItems record advances
-	// NextEquipIndex by exactly one — a local per-insert step, not a jump to
-	// match the new item's own acquisition index (that would reintroduce
-	// CE-108255-1).
-	if nextEquipIdxAfterBin != nextEquipIdxBefore+1 {
+	// NextEquipIndex is 384 + the highest row used and never drops, so it does
+	// not jump to the new item's acquisition index (CE-108255-1).
+	if want := max(nextEquipIdxBefore, uint32(KeyItemCount+lastOccupiedCommonRow(&slotCopy))); nextEquipIdxAfterBin != want {
 		t.Errorf("NextEquipIndex: got %d, want %d (new acquisition index=%d)",
-			nextEquipIdxAfterBin, nextEquipIdxBefore+1, acqIdxUsed)
+			nextEquipIdxAfterBin, want, acqIdxUsed)
 	}
 
 	// Find the new item in binary

@@ -165,6 +165,7 @@ const UNARMED_BASE_ID = 0x0001ADB0;
 interface Props {
     charIndex: number;
     inventoryVersion: number;
+    templateApplyRevision?: number;
     onMutate?: () => void;
 }
 
@@ -174,7 +175,7 @@ function tabFilter(it: editor.EditableItem, tab: SortOrderTabKey): boolean {
     return true;
 }
 
-export function SortOrderTab({ charIndex, inventoryVersion, onMutate }: Props) {
+export function SortOrderTab({ charIndex, inventoryVersion, templateApplyRevision, onMutate }: Props) {
     const [activeSortTab, setActiveSortTab] = useState<SortOrderTabKey>('weapons');
     // Shared sort dropdown: '' is the "Default" (no active choice) state. The
     // label is persisted here so the select keeps showing the applied mode.
@@ -216,7 +217,15 @@ export function SortOrderTab({ charIndex, inventoryVersion, onMutate }: Props) {
     // Session lifecycle — start a new workspace session whenever the user
     // switches characters or the upstream save reloads. Re-using the previous
     // session would silently leak its mutations into a different save context.
+    const seenTemplateApply = useRef(templateApplyRevision);
     useEffect(() => {
+        // An applied template is staged only in the open session: keep that session.
+        const templateApplied = seenTemplateApply.current !== templateApplyRevision;
+        seenTemplateApply.current = templateApplyRevision;
+        if (templateApplied && sessionID && workspace.characterIndex === charIndex) {
+            workspace.reload();
+            return;
+        }
         if (dirty) {
             // Dirty workspace from previous save would be replaced silently. Surface this.
             toast('Inventory changes were not saved — they are being discarded.');
@@ -226,7 +235,7 @@ export function SortOrderTab({ charIndex, inventoryVersion, onMutate }: Props) {
         // character switch or inventoryVersion bump.
         workspace.start(charIndex).catch(() => { /* surfaced via lastError */ });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [charIndex, inventoryVersion]);
+    }, [charIndex, inventoryVersion, templateApplyRevision]);
 
     // Per-tab filtered views derived from the workspace.
     const inventoryView = useMemo(

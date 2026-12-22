@@ -1122,7 +1122,13 @@ func whetbladeAlreadyOwned(slot *core.SaveSlot, flagID uint32, flags []byte) boo
 // Shared by the single-item entry point and Debug Mode's clone so a planned diff
 // cannot drift from the applied mutation. Caller holds the slot lock and has
 // validated EventFlagsOffset.
-func applyWhetbladeUnlock(slot *core.SaveSlot, flagID uint32, unlocked bool) error {
+func applyWhetbladeUnlock(slot *core.SaveSlot, flagID uint32, unlocked bool) (err error) {
+	snapshot := core.SnapshotSlot(slot)
+	defer func() {
+		if err != nil {
+			core.RestoreSlot(slot, snapshot)
+		}
+	}()
 	flags := slot.Data[slot.EventFlagsOffset:]
 
 	// 1. Set the whetblade event flag.
@@ -1140,7 +1146,9 @@ func applyWhetbladeUnlock(slot *core.SaveSlot, flagID uint32, unlocked bool) err
 	// 3. Add/remove inventory item.
 	if itemID, ok := data.WhetbladeFlagToItemID[flagID]; ok {
 		if unlocked {
-			_ = core.AddItemsToSlot(slot, []uint32{itemID}, 1, 0, false)
+			if err := grantWorldItem(slot, itemID); err != nil {
+				return err
+			}
 		} else {
 			core.RemoveItemByBaseID(slot, itemID)
 		}
@@ -1149,12 +1157,15 @@ func applyWhetbladeUnlock(slot *core.SaveSlot, flagID uint32, unlocked bool) err
 	// 4. Whetstone Knife bonus: add/remove Storm Stomp AoW + duplication flag.
 	if flagID == data.WhetstoneKnifeFlag {
 		if unlocked {
-			_ = core.AddItemsToSlot(slot, []uint32{data.StormStompItemID}, 1, 0, false)
-			_ = db.SetEventFlag(flags, data.StormStompDupFlag, true)
+			if err := grantStormStomp(slot); err != nil {
+				return err
+			}
 		} else {
-			core.RemoveItemByBaseID(slot, data.StormStompItemID)
-			_ = db.SetEventFlag(flags, data.StormStompDupFlag, false)
+			removeStormStomp(slot)
 		}
+		// Removing an Ash of War rebuilds the slot.
+		flags = slot.Data[slot.EventFlagsOffset:]
+		_ = db.SetEventFlag(flags, data.StormStompDupFlag, unlocked)
 	}
 
 	// 5. Manage AoW menu flag (65800):
@@ -1179,6 +1190,48 @@ func applyWhetbladeUnlock(slot *core.SaveSlot, flagID uint32, unlocked bool) err
 	}
 
 	return nil
+}
+
+// grantWorldItem adds one copy of an item granted by a world unlock. A failed
+// add is an error only when the slot does not hold the item already.
+func grantWorldItem(slot *core.SaveSlot, itemID uint32) error {
+	if err := core.AddItemsToSlot(slot, []uint32{itemID}, 1, 0, false); err != nil && !slotHoldsItem(slot, itemID) {
+		return fmt.Errorf("add item 0x%08X: %w", itemID, err)
+	}
+	return nil
+}
+
+// grantStormStomp adds the Whetstone Knife's Ash of War unless the slot already
+// has a copy (in a container or mounted on a weapon). A full inventory is an
+// error; other add failures stay best-effort.
+func grantStormStomp(slot *core.SaveSlot) error {
+	for _, itemID := range slot.GaMap {
+		if itemID == data.StormStompItemID {
+			return nil
+		}
+	}
+	if core.CountSlotUsage(slot).InventoryUsed >= core.CommonItemCount {
+		return fmt.Errorf("add Ash of War: Storm Stomp: inventory is full")
+	}
+	_ = core.AddItemsToSlot(slot, []uint32{data.StormStompItemID}, 1, 0, false)
+	return nil
+}
+
+// removeStormStomp removes one unmounted Storm Stomp copy from the inventory.
+// Its handle is counter-allocated, so it can only be found through GaMap.
+func removeStormStomp(slot *core.SaveSlot) {
+	mounted := make(map[uint32]bool)
+	for _, record := range slot.GaItems {
+		if !record.IsEmpty() && record.Handle&core.GaHandleTypeMask == core.ItemTypeWeapon {
+			mounted[record.AoWGaItemHandle] = true
+		}
+	}
+	for _, item := range slot.Inventory.CommonItems {
+		if slot.GaMap[item.GaItemHandle] == data.StormStompItemID && !mounted[item.GaItemHandle] {
+			_ = core.RemoveItemFromSlot(slot, item.GaItemHandle, true, false)
+			return
+		}
+	}
 }
 
 // whetbladeUnlockFlagCandidates is the full set of Event Flags the whetblade
@@ -1345,7 +1398,13 @@ func (a *App) SetMapRegionFlags(slotIndex int, visibleFlagID uint32, enabled boo
 // touched — the acquired (63xxx) flag is not written by this operation. Shared by
 // the real slot and Debug Mode's clone so a planned diff cannot drift from the
 // applied mutation. Caller holds the slot lock and has validated EventFlagsOffset.
-func applyMapRegionUnlock(slot *core.SaveSlot, visibleFlagID uint32, enabled bool) error {
+func applyMapRegionUnlock(slot *core.SaveSlot, visibleFlagID uint32, enabled bool) (err error) {
+	snapshot := core.SnapshotSlot(slot)
+	defer func() {
+		if err != nil {
+			core.RestoreSlot(slot, snapshot)
+		}
+	}()
 	flags := slot.Data[slot.EventFlagsOffset:]
 
 	// Set visible flag
@@ -1356,7 +1415,9 @@ func applyMapRegionUnlock(slot *core.SaveSlot, visibleFlagID uint32, enabled boo
 	// Add/remove map fragment item in inventory
 	if itemID, ok := data.MapFragmentItems[visibleFlagID]; ok {
 		if enabled {
-			_ = core.AddItemsToSlot(slot, []uint32{itemID}, 1, 0, false)
+			if err := grantWorldItem(slot, itemID); err != nil {
+				return err
+			}
 		} else {
 			core.RemoveItemByBaseID(slot, itemID)
 		}
@@ -1431,7 +1492,13 @@ func (a *App) RevealAllMap(slotIndex int) error {
 		})
 }
 
-func applyRevealAllMap(slot *core.SaveSlot) error {
+func applyRevealAllMap(slot *core.SaveSlot) (err error) {
+	snapshot := core.SnapshotSlot(slot)
+	defer func() {
+		if err != nil {
+			core.RestoreSlot(slot, snapshot)
+		}
+	}()
 	if err := revealBaseMap(slot); err != nil {
 		return fmt.Errorf("base map: %w", err)
 	}
@@ -1472,7 +1539,9 @@ func revealBaseMap(slot *core.SaveSlot) error {
 
 	// Phase 2: Add map fragment items (shifts slot.Data — flags slice invalidated).
 	for _, itemID := range items {
-		_ = core.AddItemsToSlot(slot, []uint32{itemID}, 1, 0, false)
+		if err := grantWorldItem(slot, itemID); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1501,7 +1570,9 @@ func revealDLCMap(slot *core.SaveSlot) error {
 
 	// Phase 2: Add DLC map fragment items (shifts slot.Data).
 	for _, itemID := range items {
-		_ = core.AddItemsToSlot(slot, []uint32{itemID}, 1, 0, false)
+		if err := grantWorldItem(slot, itemID); err != nil {
+			return err
+		}
 	}
 
 	// Phase 3: Remove DLC black tiles.

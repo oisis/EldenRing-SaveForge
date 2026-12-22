@@ -149,16 +149,23 @@ func Validate(snap InventoryWorkspaceSnapshot) WorkspaceValidationReport {
 				})
 			}
 
-			if it.IsWeapon && it.MaxUpgrade > 0 {
-				if it.CurrentUpgrade < 0 || it.CurrentUpgrade > it.MaxUpgrade {
-					rep.Errors = append(rep.Errors, WorkspaceValidationIssue{
-						Severity: SeverityError,
-						Code:     CodeUpgradeOutOfRange,
-						Message: fmt.Sprintf("upgrade %d outside [0,%d] for %s",
-							it.CurrentUpgrade, it.MaxUpgrade, it.Name),
-						UID:    it.UID,
-						Handle: it.OriginalHandle,
-					})
+			// An unknown item (no name) has no known upgrade limit.
+			if it.IsWeapon && it.Name != "" && (it.CurrentUpgrade < 0 || it.CurrentUpgrade > it.MaxUpgrade) {
+				issue := WorkspaceValidationIssue{
+					Severity: SeverityError,
+					Code:     CodeUpgradeOutOfRange,
+					Message: fmt.Sprintf("upgrade %d outside [0,%d] for %s",
+						it.CurrentUpgrade, it.MaxUpgrade, it.Name),
+					UID:    it.UID,
+					Handle: it.OriginalHandle,
+				}
+				// A level already stored on a non-upgradeable weapon must not
+				// block saving unrelated edits.
+				if it.MaxUpgrade == 0 && it.Source == ItemSourceOriginal {
+					issue.Severity = SeverityWarning
+					rep.Warnings = append(rep.Warnings, issue)
+				} else {
+					rep.Errors = append(rep.Errors, issue)
 				}
 			}
 

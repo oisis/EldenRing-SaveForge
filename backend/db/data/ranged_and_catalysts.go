@@ -46,7 +46,7 @@ var RangedAndCatalysts = map[uint32]ItemData{
 	0x01FABE90: {Name: "Carian Glintstone Staff", Category: "ranged_and_catalysts", MaxInventory: 1, MaxStorage: 1, MaxUpgrade: 25, IconPath: "items/ranged_and_catalysts/carian_glintstone_staff.png"},
 	0x01FB0CB0: {Name: "Azur's Glintstone Staff", Category: "ranged_and_catalysts", MaxInventory: 1, MaxStorage: 1, MaxUpgrade: 10, IconPath: "items/ranged_and_catalysts/azurs_glintstone_staff.png"},
 	0x01FB33C0: {Name: "Lusat's Glintstone Staff", Category: "ranged_and_catalysts", MaxInventory: 1, MaxStorage: 1, MaxUpgrade: 10, IconPath: "items/ranged_and_catalysts/lusats_glintstone_staff.png"},
-	0x01FB5AD0: {Name: "Meteorite Staff", Category: "ranged_and_catalysts", MaxInventory: 1, MaxStorage: 1, MaxUpgrade: 25, IconPath: "items/ranged_and_catalysts/meteorite_staff.png"},
+	0x01FB5AD0: {Name: "Meteorite Staff", Category: "ranged_and_catalysts", MaxInventory: 1, MaxStorage: 1, MaxUpgrade: 0, IconPath: "items/ranged_and_catalysts/meteorite_staff.png"},
 	0x01FB81E0: {Name: "Staff of the Guilty", Category: "ranged_and_catalysts", MaxInventory: 1, MaxStorage: 1, MaxUpgrade: 25, IconPath: "items/ranged_and_catalysts/staff_of_the_guilty.png"},
 	0x01FBA8F0: {Name: "Rotten Crystal Staff", Category: "ranged_and_catalysts", MaxInventory: 1, MaxStorage: 1, MaxUpgrade: 10, IconPath: "items/ranged_and_catalysts/rotten_crystal_staff.png"},
 	0x01FBD000: {Name: "Staff of Loss", Category: "ranged_and_catalysts", MaxInventory: 1, MaxStorage: 1, MaxUpgrade: 25, IconPath: "items/ranged_and_catalysts/staff_of_loss.png"},

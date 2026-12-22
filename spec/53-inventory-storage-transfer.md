@@ -186,7 +186,7 @@ Workspace path:
 
 Legacy core (`TransferToInventory`):
 - Mirror of Inventory → Storage **without** the equipped guard (items in Storage are never equipped).
-- Instance-move: dest empty slot → the same handle, original qty, a new `Index` from `Inventory.NextAcquisitionSortId` (clamped above `InvEquipReservedMax`).
+- Instance-move: dest empty slot → the same handle, original qty, a new `Index` from `Inventory.NextAcquisitionSortId` (next free bucket, even, because the player has already seen the item).
 - Quantity-merge: cap = `MaxInventory` from the DB.
 
 Workspace path:
@@ -245,9 +245,8 @@ Instance-move for handle prefixes `0x80`/`0x90`/`0xA0`/`0xC0`:
 `writeRecord(dst, handle, srcQty, newIndex)` + `clearRecord(src)`. The handle
 stays and the GaItem stays. `assignDestIndex` follows the destination contract:
 
-- Storage → Inventory uses the same parity-stable fresh-bucket allocation as
-  new Inventory records (`mark` even, `Index = mark + 1`, minimum `435`), so a
-  transferred item cannot share bucket `216` with a native `Index = 432`;
+- Storage → Inventory takes the next free bucket with an even `Index`, as the
+  game does for an item the player has already seen;
 - Inventory → Storage preserves Storage's independent counter policy.
 
 ### Dest already has the same handle — rehandle path (`materializeRehandledInstance`)

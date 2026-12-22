@@ -179,6 +179,25 @@ func TestPreview_UnknownBaseItemIDIsError(t *testing.T) {
 	}
 }
 
+func TestPreview_UpgradeOnUnupgradeableWeaponIsWarning(t *testing.T) {
+	tpl := minimalTemplateWith([]TemplateItem{{
+		BaseItemID: 0x01FB5AD0, // Meteorite Staff
+		Quantity:   1,
+		Upgrade:    25,
+		Container:  ContainerInventory,
+	}})
+	rep := PreviewBuildTemplateImport(tpl, ImportPreviewOptions{})
+	if !rep.OK {
+		t.Fatalf("expected OK, got errors %+v", rep.Errors)
+	}
+	for _, w := range rep.Warnings {
+		if w.Code == IssueCodeWeaponUnupgradeable {
+			return
+		}
+	}
+	t.Errorf("expected %s, got %+v", IssueCodeWeaponUnupgradeable, rep.Warnings)
+}
+
 func TestPreview_UpgradeAboveMaxIsError(t *testing.T) {
 	tpl := minimalTemplateWith([]TemplateItem{{
 		BaseItemID: idDagger,

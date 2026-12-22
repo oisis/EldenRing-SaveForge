@@ -407,7 +407,11 @@ func enrichItemEntry(e *ItemEntry) {
 			e.Weight = desc.Weight
 			e.Weapon = desc.Weapon
 			e.Armor = desc.Armor
-			e.Spell = desc.Spell
+			// Goods share ID space with spell params; drop spell stats from
+			// entries categorised as anything other than a spell.
+			if e.Category == "" || e.Category == "sorceries" || e.Category == "incantations" {
+				e.Spell = desc.Spell
+			}
 		}
 	}
 	// Memory Slot cost is authoritative in the generated SpellMemorySlots map
@@ -823,7 +827,7 @@ func GetItemsByCategory(category, platform string) []ItemEntry {
 			if item.Name == "" || strings.Contains(item.Name, " +") {
 				continue
 			}
-			items = append(items, ItemEntry{
+			entry := ItemEntry{
 				ID:           id,
 				Name:         item.Name,
 				Category:     "ashes",
@@ -833,7 +837,9 @@ func GetItemsByCategory(category, platform string) []ItemEntry {
 				MaxUpgrade:   item.MaxUpgrade,
 				IconPath:     item.IconPath,
 				Flags:        item.Flags,
-			})
+			}
+			enrichItemEntry(&entry)
+			items = append(items, entry)
 		}
 	case "gestures":
 		processMap(data.Gestures, "gestures")
@@ -873,6 +879,7 @@ func GetItemsByCategory(category, platform string) []ItemEntry {
 				entry.MaxInventory = 1
 				entry.MaxStorage = 0
 			}
+			enrichItemEntry(&entry)
 			items = append(items, entry)
 		}
 	case "key_items":
@@ -914,6 +921,7 @@ func GetItemsByCategory(category, platform string) []ItemEntry {
 			} else if slices.Contains(item.Flags, "no_database") {
 				continue
 			}
+			enrichItemEntry(&entry)
 			items = append(items, entry)
 		}
 	case "info":
@@ -921,7 +929,7 @@ func GetItemsByCategory(category, platform string) []ItemEntry {
 			if item.Name == "" {
 				continue
 			}
-			items = append(items, ItemEntry{
+			entry := ItemEntry{
 				ID:           id,
 				Name:         item.Name,
 				Category:     "info",
@@ -931,7 +939,9 @@ func GetItemsByCategory(category, platform string) []ItemEntry {
 				MaxUpgrade:   item.MaxUpgrade,
 				IconPath:     item.IconPath,
 				Flags:        item.Flags,
-			})
+			}
+			enrichItemEntry(&entry)
+			items = append(items, entry)
 		}
 	}
 

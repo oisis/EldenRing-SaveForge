@@ -4,6 +4,123 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### fix(inventory): keep equipped items in place when the inventory changes
+
+Saving from Sort Order or Game Items rewrote the whole inventory table, so
+records moved to other rows. The game links equipment, Quick Items and the Pouch
+to physical rows, and after such a save a character could wear different items
+than before. Existing records now stay in their rows. A reorder rewrites only
+the acquisition index, and a save without changes leaves the bytes as they were.
+
+Removing an equipped item, or moving it to Storage from Sort Order, now also
+unequips it. The game keeps the old link and shows whatever it later stores in
+the freed row as equipped (seen in 1.17.2: a Rowa Fruit in a talisman slot).
+
+### fix(inventory): remove one copy of an item that several records share
+
+Copies of the same talisman share a handle, so removing one of them removed all.
+Game Items now removes exactly the selected records.
+
+### fix(inventory): refuse to save an outdated edit session
+
+An edit session holds a copy of the inventory. Saving it after another tab had
+changed the character silently reverted that change. The save is now refused
+with a message, and a session that was lost no longer reports success. The tabs
+reload after undo, repair, template apply and loading another save.
+
+### fix(items): leave quantities the user did not edit unchanged
+
+Saving a character clamped every stack to the database limit, even when only a
+name or an attribute had changed. Only edited quantities are clamped now.
+Quantity edits in Storage are written to the right record when Storage has empty
+rows.
+
+### fix(character): write only the edited fields
+
+The Character tab sent back every field it had loaded, so it could undo changes
+made in other tabs. It now writes only what was edited there.
+
+### fix(templates): apply weapon copies, equipment and spells correctly
+
+- Quantity above 1 applies the upgrade, affinity and Ash of War to every copy.
+- One weapon is no longer equipped in two hand slots.
+- Duplicate spells and spells over the available Memory Slots are skipped with a
+  warning.
+- An upgrade level on a weapon that has none, such as Meteorite Staff +25 in an
+  older template, is ignored with a warning.
+
+### fix(world): report a failed unlock
+
+Unlocking a whetblade, a map region or the whole map reported success when the
+item did not fit in the inventory. The action now fails and leaves the character
+as it was.
+
+### fix(items): correct item limits
+
+NG+ scaling of item limits is applied when items are added, as the add dialog
+already showed. The inventory limits of Deathsbane Jerky, Deathsbane White
+Jerky, Drawstring Freezing Grease and Holy Water Grease now match the game, and
+upgraded Spirit Ashes have the upgrade limit of +10 they lacked. Meteorite Staff
+can no longer be upgraded.
+
+### fix(regulation): edit network parameters in PS4 1.17 saves
+
+PS4 saves from game 1.17 pack `regulation.bin` in a way the editor did not
+handle, so changing network parameters corrupted other game data. The edit now
+works on 1.17 as it does on 1.16. The result is decoded and compared before it is
+written, and the change is refused if anything else would differ.
+
+### fix(inventory): number items the way the game does
+
+Added, moved and removed items now get the same rows, acquisition indices and
+counters that game 1.17.2 writes:
+
+- The inventory counter was stored at twice its value, so the game skipped
+  numbers after every save.
+- A stack that grows moves to the end of the acquisition order, and a new item
+  gets the yellow "new" mark. Items taken out of Storage do not get it.
+- Removing an item clears its row completely and lowers the row counter when the
+  game would.
+- New characters no longer jump to index 433.
+
+Adding an "About" note no longer sets an event flag that the game never uses.
+
+### fix(items): add weapons to saves with items out of order
+
+Adding a weapon failed on some characters whose item table had been written by an
+older editor. The table is put back in the order the game uses, as the game does
+itself, and the weapon is added.
+
+### fix(deploy): never overwrite a save that was not backed up
+
+- Upload stops when the backup of the remote save fails.
+- Set Active backs up the current save first, both locally and over SSH.
+- Automatic cleanup removes only automatic backups. Backups made by the Save
+  Manager stay until the user deletes them.
+- SSH connections and transfers time out instead of hanging when the device
+  disappears.
+
+### fix(deploy): check the identity of SSH devices
+
+SSH connections accepted any host key, so another machine on the network could
+pose as the device and receive the save. The key is now stored with the deploy
+target after the first successful login. When the device later presents another
+key, the connection stops before login and a dialog shows both fingerprints.
+Expect it after reinstalling the system on the device: choose "Trust new key"
+and repeat the action. Changing the address of a target clears its stored key.
+
+### fix(save): refuse a truncated PC save
+
+A PC file cut off inside its last section used to load with incomplete
+regulation data. Loading it now ends with an error.
+
+### fix(save): warn about a PC save with wrong checksums
+
+The game rejects a PC save when a single MD5 checksum is wrong, but the editor
+loaded it without a word. It now lists the damaged parts after loading, and
+saving the file writes correct checksums. The checksum of the regulation data is
+now written too.
+
 ## [1.8.2] - 2026-11-19
 
 ### fix(items): apply affinity only to weapons whose regulation allows it

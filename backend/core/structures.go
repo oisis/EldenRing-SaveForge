@@ -758,6 +758,10 @@ func (s *SaveSlot) mapInventory() error {
 				maxIdx = item.Index
 			}
 		}
+		// The stored counter is a bucket number; the in-memory mark is in raw
+		// index units (see writeInventoryAcquisitionCounter), so the next record
+		// gets the same Index = 2*bucket + 1 the game would give it.
+		s.Inventory.NextAcquisitionSortId *= 2
 		if s.Inventory.NextAcquisitionSortId <= maxIdx {
 			s.Inventory.NextAcquisitionSortId = maxIdx + 1
 		}

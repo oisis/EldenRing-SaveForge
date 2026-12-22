@@ -113,3 +113,19 @@ describe('SuperMerchantTab', () => {
         expect(screen.queryByText('Apply')).toBeNull();
     });
 });
+
+describe('SuperMerchantTab item picker types', () => {
+    it('offers Ashes of War and still hides ids of unsupported types', async () => {
+        (GetItemList as ReturnType<typeof vi.fn>).mockResolvedValue([
+            { id: 0x80002710, name: 'Ash of War: Lion Claw', iconPath: '', flags: [] },
+            { id: 0x70000001, name: 'Unsupported Thing', iconPath: '', flags: [] },
+        ]);
+        render(<SuperMerchantTab platform="PC" />);
+        await waitFor(() => expect(screen.getByTestId('shop-row-100500')).toBeTruthy());
+
+        fireEvent.click(screen.getAllByText('Change item')[0]);
+
+        expect(await screen.findByText('Ash of War: Lion Claw')).toBeTruthy();
+        expect(screen.queryByText('Unsupported Thing')).toBeNull();
+    });
+});

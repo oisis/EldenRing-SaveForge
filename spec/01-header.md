@@ -98,8 +98,8 @@ After the header — 11 × Slot Header Entry (0x20 bytes each) describing the of
 
 Each slot has a 16-byte prefix with an MD5 hash computed from the slot data (0x280000 bytes).
 
-- **On read**: the game verifies MD5 — mismatch = save rejected
-- **On write**: the editor MUST recompute MD5 after modifying slot data
+- **On read**: the game verifies every MD5, including the one in front of the regulation data in UserData11. A single mismatch makes it reject the whole save. Save Forge loads such a file with a warning
+- **On write**: the editor recomputes the MD5 of every slot, UserData10 and UserData11
 - **PS4/PS5**: no checksums — slot data begins directly
 
 ### Recomputation algorithm:

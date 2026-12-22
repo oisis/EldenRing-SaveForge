@@ -19,7 +19,7 @@ const diagnosticPostLoadItemsMax = 20
 // save and slot locks.
 func (a *App) RecordDiagnosticPostLoadDiagnosticsModalShown() {
 	report, err := a.RunDiagnosticsAllLoaded()
-	if err != nil || !report.CanRepair {
+	if err != nil || !(report.CanRepair || report.BadChecksum) {
 		return
 	}
 
@@ -78,6 +78,8 @@ func diagnosticPostLoadIssueFields(report DiagnosticsReport) []diagnosticField {
 func diagnosticIssueCode(issue core.DiagnosticIssue) string {
 	description := strings.ToLower(issue.Description)
 	switch issue.Category {
+	case "checksum":
+		return "checksum_mismatch"
 	case "data_size":
 		return "unexpected_slot_size"
 	case "offset_chain":

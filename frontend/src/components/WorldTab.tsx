@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {GetGraces, SetGraceVisited, GetBosses, SetBossDefeated, GetSummoningPools, SetSummoningPoolActivated, GetColosseums, SetColosseumUnlocked, GetMapProgress, SetMapFlag, SetMapRegionFlags, RevealAllMap, ResetMapExploration, RemoveFogOfWar, GetCookbooks, SetCookbookUnlocked, BulkSetCookbooksUnlocked, GetGestures, SetGestureUnlocked, BulkSetGesturesUnlocked, GetQuestNPCs, GetQuestProgress, SetQuestStep, GetBellBearings, SetBellBearingUnlocked, BulkSetBellBearings, GetWhetblades, SetWhetbladeUnlocked, GetUnlockedRegions, SetRegionUnlocked, BulkSetUnlockedRegions, RecordDiagnosticWorldAction, GetSpectralSteedAttire, SetSpectralSteedAttire, LockAllSpectralSteedAttires, AddItemsToCharacter} from '../../wailsjs/go/main/App';
 import type {AddSettings} from '../App';
@@ -96,6 +96,9 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
     const [questLoading, setQuestLoading] = useState(false);
     const [activeSubTab, setActiveSubTab] = useState<'exploration' | 'progress' | 'unlocks'>('exploration');
 
+    // Characters whose map system flags were already normalised, so that undo is not re-overwritten.
+    const normalizedSystemFlags = useRef(new Set<string>());
+
     const runWorldAction = async (action: string, requestedCount: number, mutate: () => Promise<void>) => {
         // Keep the durable intent ahead of every save mutation. The backend
         // accepts only a closed action vocabulary and aggregate counts.
@@ -120,7 +123,9 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
             GetMapProgress(charIdx).then(async (res) => {
                 const entries = res || [];
                 const systemFlags = entries.filter(e => e.category === 'system' && !e.enabled);
-                if (systemFlags.length > 0) {
+                const normalizedKey = `${saveLoadKey}:${charIdx}`;
+                if (systemFlags.length > 0 && !normalizedSystemFlags.current.has(normalizedKey)) {
+                    normalizedSystemFlags.current.add(normalizedKey);
                     await runWorldAction('map_system_flags_normalized', systemFlags.length,
                         () => Promise.all(systemFlags.map(e => SetMapFlag(charIdx, e.id, true))).then(() => undefined));
                     for (const sf of systemFlags) {
@@ -131,7 +136,7 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
                 setMapEntries(entries);
             }),
         ]).finally(() => setLoading(false));
-    }, [charIdx, saveDataRevision]);
+    }, [charIdx, saveLoadKey, saveDataRevision]);
 
     const loadProgressData = useCallback(() => {
         setLoading(true);
@@ -297,6 +302,13 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
         catch { setQuestProgress(null); }
         finally { setQuestLoading(false); }
     };
+    // Steps and flags on screen belong to one character; never carry them to another.
+    useEffect(() => {
+        setQuestProgress(null);
+        loadQuestProgress(selectedNPC);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [charIdx, saveDataRevision]);
+
     const handleSelectNPC = (npc: string) => {
         setSelectedNPC(npc);
         setQuestProgress(null);

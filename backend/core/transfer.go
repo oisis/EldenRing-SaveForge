@@ -233,8 +233,7 @@ func transferOne(slot *SaveSlot, handle uint32, direction TransferDirection, cap
 			newIndex := assignDestIndex(slot, destContainer(direction))
 			writeRecord(slot.Data, dstStart, dstEmptyIdx, newHandle, srcQty, newIndex)
 			advanceDestCounters(slot, destContainer(direction), newIndex)
-			clearRecord(slot.Data, srcStart, srcIdx, sourceContainer(direction))
-			updateInventoryListAfterClear(slot, sourceContainer(direction), srcIdx)
+			clearSourceRecord(slot, sourceContainer(direction), srcStart, srcIdx)
 			return true, nil
 		}
 		dstEmptyIdx, hasEmpty := scanEmpty(slot.Data, dstStart, dstSlots)
@@ -244,8 +243,7 @@ func transferOne(slot *SaveSlot, handle uint32, direction TransferDirection, cap
 		newIndex := assignDestIndex(slot, destContainer(direction))
 		writeRecord(slot.Data, dstStart, dstEmptyIdx, handle, srcQty, newIndex)
 		advanceDestCounters(slot, destContainer(direction), newIndex)
-		clearRecord(slot.Data, srcStart, srcIdx, sourceContainer(direction))
-		updateInventoryListAfterClear(slot, sourceContainer(direction), srcIdx)
+		clearSourceRecord(slot, sourceContainer(direction), srcStart, srcIdx)
 		return true, nil
 	}
 
@@ -265,18 +263,15 @@ func transferOne(slot *SaveSlot, handle uint32, direction TransferDirection, cap
 			transferQty = available
 		}
 		writeRecordQty(slot.Data, dstStart, dstExistingIdx, dstExistingQty+transferQty)
-		if destContainer(direction) == containerStorage {
-			newAcq := nextStorageAcquisitionIndex(slot)
-			off := dstStart + dstExistingIdx*InvRecordLen + 8
-			if off+4 <= len(slot.Data) {
-				binary.LittleEndian.PutUint32(slot.Data[off:], newAcq)
-			}
-			applyStorageCountersAfterWrite(slot, newAcq)
+		// The in-memory lists are rebuilt from slot.Data at the end of the batch.
+		dstOff := dstStart + dstExistingIdx*InvRecordLen
+		grown := InventoryItem{Index: binary.LittleEndian.Uint32(slot.Data[dstOff+8:])}
+		if err := RefreshGrownStack(slot, destContainer(direction) == containerStorage, &grown, dstOff); err != nil {
+			return false, &TransferSkip{Handle: handle, Reason: SkipReasonNotFound}
 		}
 		remaining := srcQty - transferQty
 		if remaining == 0 {
-			clearRecord(slot.Data, srcStart, srcIdx, sourceContainer(direction))
-			updateInventoryListAfterClear(slot, sourceContainer(direction), srcIdx)
+			clearSourceRecord(slot, sourceContainer(direction), srcStart, srcIdx)
 		} else {
 			writeRecordQty(slot.Data, srcStart, srcIdx, remaining)
 			updateInventoryListQty(slot, sourceContainer(direction), srcIdx, remaining)
@@ -305,8 +300,7 @@ func transferOne(slot *SaveSlot, handle uint32, direction TransferDirection, cap
 	advanceDestCounters(slot, destContainer(direction), newIndex)
 	remaining := srcQty - transferQty
 	if remaining == 0 {
-		clearRecord(slot.Data, srcStart, srcIdx, sourceContainer(direction))
-		updateInventoryListAfterClear(slot, sourceContainer(direction), srcIdx)
+		clearSourceRecord(slot, sourceContainer(direction), srcStart, srcIdx)
 	} else {
 		writeRecordQty(slot.Data, srcStart, srcIdx, remaining)
 		updateInventoryListQty(slot, sourceContainer(direction), srcIdx, remaining)
@@ -412,28 +406,28 @@ func writeRecordQty(data []byte, start, i int, qty uint32) {
 	binary.LittleEndian.PutUint32(data[off:], qty)
 }
 
-// clearRecord zeroes the handle and qty fields at slot i. The index field is
-// preserved on the Inventory side (matches existing RemoveItemFromSlot
-// convention of writing the slot position as Index). Storage uses 0.
-func clearRecord(data []byte, start, i int, c containerKind) {
+// clearSourceRecord empties a record that left its container.
+func clearSourceRecord(slot *SaveSlot, c containerKind, start, row int) {
+	clearRecord(slot.Data, start, row)
+	updateInventoryListAfterClear(slot, c, row)
+	releaseNextEquipRow(slot, c == containerStorage, row)
+}
+
+// clearRecord zeroes the whole 12-byte record at slot i.
+func clearRecord(data []byte, start, i int) {
 	off := start + i*InvRecordLen
 	binary.LittleEndian.PutUint32(data[off:], 0)
 	binary.LittleEndian.PutUint32(data[off+4:], 0)
-	if c == containerInventory {
-		binary.LittleEndian.PutUint32(data[off+8:], uint32(i))
-	} else {
-		binary.LittleEndian.PutUint32(data[off+8:], 0)
-	}
+	binary.LittleEndian.PutUint32(data[off+8:], 0)
 }
 
 // ── index / counter helpers (mirrors addToInventory in writer.go) ────────────
 
-// assignDestIndex returns the Index value to write at the destination slot,
-// applying the same clamps as addToInventory for the corresponding side.
+// assignDestIndex returns the Index value to write at the destination slot.
 func assignDestIndex(slot *SaveSlot, c containerKind) uint32 {
 	if c == containerInventory {
-		mark := nextAcquisitionWriteIndex(slot.Inventory.NextAcquisitionSortId, InvEquipReservedMax+2)
-		return mark + 1
+		// Even: a record taken out of the chest has been seen by the player.
+		return nextInventoryBucketIndex(slot)
 	}
 	return nextStorageAcquisitionIndex(slot)
 }
@@ -442,18 +436,8 @@ func assignDestIndex(slot *SaveSlot, c containerKind) uint32 {
 // destination side after a fresh record write, mirroring the corresponding
 // branches of addToInventory.
 func advanceDestCounters(slot *SaveSlot, c containerKind, writtenIndex uint32) {
-	// NextEquipIndex is a separate equip-list counter (NOT a visibility gate) and
-	// must be preserved — overwriting it corrupts the slot (CE-108255-1). Only the
-	// acquisition/sort counter advances past the value we just used.
 	if c == containerInventory {
-		if slot.Inventory.NextAcquisitionSortId <= writtenIndex {
-			slot.Inventory.NextAcquisitionSortId = writtenIndex + 1
-		} else {
-			slot.Inventory.NextAcquisitionSortId++
-		}
-		if slot.Inventory.nextAcqSortIdOff > 0 {
-			binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextAcqSortIdOff:], slot.Inventory.NextAcquisitionSortId)
-		}
+		advanceInventoryCountersAfterWrite(slot, writtenIndex)
 		return
 	}
 	// Storage
@@ -474,7 +458,7 @@ func updateInventoryListAfterClear(slot *SaveSlot, c containerKind, idx int) {
 	if idx < 0 || idx >= len(slot.Inventory.CommonItems) {
 		return
 	}
-	slot.Inventory.CommonItems[idx] = InventoryItem{GaItemHandle: 0, Quantity: 0, Index: uint32(idx)}
+	slot.Inventory.CommonItems[idx] = InventoryItem{}
 }
 
 // updateInventoryListQty keeps slot.Inventory.CommonItems[idx].Quantity in sync
@@ -550,13 +534,14 @@ func rescanInventoryList(slot *SaveSlot) {
 //   - GaMap[handle] (true item ID for weapons, armor, AoW)
 //   - lower 28 bits with item-ID prefix (talismans 0xA0→0x20, goods 0xB0→0x40)
 //
-// Returns false when EquipItemsIDOffset is not parsed.
+// Returns false when the equipment section cannot be read.
 func IsHandleEquipped(slot *SaveSlot, handle uint32) bool {
-	if slot == nil || slot.EquipItemsIDOffset <= 0 {
+	equipped, err := EquippedInventoryHandles(slot)
+	if err != nil {
 		return false
 	}
-	if slot.EquipItemsIDOffset+ChrAsmEquipmentSize > len(slot.Data) {
-		return false
+	if _, ok := equipped[handle]; ok {
+		return true
 	}
 
 	// ChrAsmEquipment uses an encoded item-ID form: for weapons/armor/AoW the
@@ -624,6 +609,9 @@ func materializeRehandledInstance(slot *SaveSlot, oldHandle uint32) (uint32, err
 		default:
 			return 0, fmt.Errorf("rehandle: itemID for handle 0x%08X not in GaMap", oldHandle)
 		}
+	}
+	if isPhysicalGaItemPrefix(prefix) {
+		restoreNativeGaItemOrder(slot)
 	}
 	newHandle, err := generateUniqueHandle(slot, prefix)
 	if err != nil {

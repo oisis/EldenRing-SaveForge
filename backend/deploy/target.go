@@ -1,11 +1,14 @@
 package deploy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -34,6 +37,9 @@ type Target struct {
 	SavePath     string `json:"savePath"`
 	GameStartCmd string `json:"gameStartCmd"`
 	GameStopCmd  string `json:"gameStopCmd"`
+	// HostKey is the SSH host key remembered on the first connection, in
+	// authorized_keys format. Empty until then.
+	HostKey string `json:"hostKey,omitempty"`
 }
 
 // IsLocal returns true if this is a local (non-SSH) target.
@@ -86,7 +92,8 @@ func (s *TargetStore) Get(name string) (Target, bool) {
 	return Target{}, false
 }
 
-// Save adds or updates a target and persists to disk.
+// Save adds or updates a target and persists to disk. An empty HostKey keeps the
+// remembered one while the address stays the same; a new address starts afresh.
 func (s *TargetStore) Save(t Target) error {
 	if t.Name == "" {
 		return fmt.Errorf("target name is required")
@@ -103,11 +110,21 @@ func (s *TargetStore) Save(t Target) error {
 	if t.Port == 0 {
 		t.Port = DefaultPort
 	}
+	if t.HostKey != "" {
+		if _, err := parseHostKey(t.HostKey); err != nil {
+			return fmt.Errorf("invalid SSH host key: %w", err)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	found := false
 	for i, existing := range s.targets {
 		if existing.Name == t.Name {
+			if existing.Host != t.Host || existing.Port != t.Port {
+				t.HostKey = ""
+			} else if t.HostKey == "" {
+				t.HostKey = existing.HostKey
+			}
 			s.targets[i] = t
 			found = true
 			break
@@ -117,6 +134,31 @@ func (s *TargetStore) Save(t Target) error {
 		s.targets = append(s.targets, t)
 	}
 	return s.persist()
+}
+
+// rememberHostKey stores the key a target presented on its first connection.
+func (s *TargetStore) rememberHostKey(t Target, addr string, key ssh.PublicKey) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, existing := range s.targets {
+		if existing.Name != t.Name || existing.Host != t.Host || existing.Port != t.Port {
+			continue
+		}
+		if existing.HostKey != "" { // another connection was first
+			known, err := parseHostKey(existing.HostKey)
+			if err == nil && !bytes.Equal(known.Marshal(), key.Marshal()) {
+				err = hostKeyChangedError(addr, known, key)
+			}
+			return err
+		}
+		s.targets[i].HostKey = formatHostKey(key)
+		if err := s.persist(); err != nil {
+			s.targets[i].HostKey = ""
+			return fmt.Errorf("[host-key] cannot remember the host key of %s: %w", addr, err)
+		}
+		return nil
+	}
+	return nil // the target was edited or deleted meanwhile
 }
 
 // Delete removes a target by name and persists to disk.

@@ -256,6 +256,8 @@ export function RemoveFogOfWar(arg1:number):Promise<void>;
 
 export function RemoveInventoryWorkspaceItem(arg1:string,arg2:string):Promise<editor.InventoryWorkspaceSnapshot>;
 
+export function RemoveItemRecordsFromCharacter(arg1:number,arg2:Array<core.InventoryRecordRef>):Promise<void>;
+
 export function RemoveItemsFromCharacter(arg1:number,arg2:Array<number>,arg3:boolean,arg4:boolean):Promise<void>;
 
 export function RenameBuildTemplateInLibrary(arg1:string,arg2:string,arg3:string,arg4:Array<string>):Promise<templates.LibraryTemplateEntry>;

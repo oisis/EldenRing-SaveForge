@@ -271,6 +271,8 @@ func AddItemsToSlotBatchForStorageSession(slot *SaveSlot, items []ItemToAdd, ses
 }
 
 func addItemsToSlotBatch(slot *SaveSlot, items []ItemToAdd, sessionStorageEmptyAtStart bool) error {
+	restoreNativeGaItemOrder(slot)
+
 	// T330 is only confirmed for a native transfer into a Storage that was
 	// genuinely empty (T310 signature) before the transfer began. Captured
 	// here, before Phase 1/2 touch anything, so it scopes to exactly this one
@@ -764,6 +766,7 @@ func RemoveItemsFromSlot(slot *SaveSlot, handles []uint32, fromInventory, fromSt
 
 	for _, handle := range handles {
 		if removalDeletesPhysicalGaItem(slot, handle, fromInventory, fromStorage) {
+			restoreNativeGaItemOrder(slot)
 			if _, err := analyzeNativeGaItemLayout(slot); err != nil {
 				return rollback(fmt.Errorf("RemoveItemsFromSlot: preflight: %w", err))
 			}
@@ -771,6 +774,7 @@ func RemoveItemsFromSlot(slot *SaveSlot, handles []uint32, fromInventory, fromSt
 		}
 	}
 
+	links := LiveEquipmentLinks(slot)
 	gaModified := false
 	for _, handle := range handles {
 		removedGaItem, err := removeItemFromSlot(slot, handle, fromInventory, fromStorage)
@@ -779,12 +783,22 @@ func RemoveItemsFromSlot(slot *SaveSlot, handles []uint32, fromInventory, fromSt
 		}
 		gaModified = gaModified || removedGaItem
 	}
-	if !gaModified {
-		return nil
+	if gaModified {
+		if err := rebuildAfterGaItemRemoval(slot); err != nil {
+			return rollback(fmt.Errorf("RemoveItemsFromSlot: %w", err))
+		}
 	}
-
-	if err := reprojectNativeGaItems(slot); err != nil {
+	if err := links.ClearBroken(slot); err != nil {
 		return rollback(fmt.Errorf("RemoveItemsFromSlot: %w", err))
+	}
+	return nil
+}
+
+// rebuildAfterGaItemRemoval reprojects the native GaItem array and reparses the
+// slot. The caller owns the snapshot and rollback.
+func rebuildAfterGaItemRemoval(slot *SaveSlot) error {
+	if err := reprojectNativeGaItems(slot); err != nil {
+		return err
 	}
 	savedGaMap := make(map[uint32]uint32, len(slot.GaMap))
 	for handle, itemID := range slot.GaMap {
@@ -792,11 +806,11 @@ func RemoveItemsFromSlot(slot *SaveSlot, handles []uint32, fromInventory, fromSt
 	}
 	rebuilt, err := RebuildSlotFull(slot)
 	if err != nil {
-		return rollback(fmt.Errorf("RemoveItemsFromSlot: rebuild: %w", err))
+		return fmt.Errorf("rebuild: %w", err)
 	}
 	copy(slot.Data, rebuilt)
 	if err := slot.parseFromData(); err != nil {
-		return rollback(fmt.Errorf("RemoveItemsFromSlot: re-parse after rebuild: %w", err))
+		return fmt.Errorf("re-parse after rebuild: %w", err)
 	}
 	for handle, itemID := range savedGaMap {
 		if _, ok := slot.GaMap[handle]; !ok {
@@ -804,7 +818,7 @@ func RemoveItemsFromSlot(slot *SaveSlot, handles []uint32, fromInventory, fromSt
 		}
 	}
 	if _, err := analyzeNativeGaItemLayout(slot); err != nil {
-		return rollback(fmt.Errorf("RemoveItemsFromSlot: postcondition: %w", err))
+		return fmt.Errorf("postcondition: %w", err)
 	}
 	return nil
 }
@@ -863,28 +877,29 @@ func removeItemFromSlot(slot *SaveSlot, handle uint32, fromInventory, fromStorag
 		removedFromInv := 0
 		for i, item := range slot.Inventory.CommonItems {
 			if item.GaItemHandle == handle {
-				slot.Inventory.CommonItems[i] = InventoryItem{GaItemHandle: 0, Quantity: 0, Index: uint32(i)}
+				slot.Inventory.CommonItems[i] = InventoryItem{}
 				off := invStart + i*InvRecordLen
 				if err := sa.CheckBounds(off, InvRecordLen, "RemoveItemFromSlot/common"); err != nil {
 					return false, err
 				}
 				binary.LittleEndian.PutUint32(slot.Data[off:], 0)
 				binary.LittleEndian.PutUint32(slot.Data[off+4:], 0)
-				binary.LittleEndian.PutUint32(slot.Data[off+8:], uint32(i))
+				binary.LittleEndian.PutUint32(slot.Data[off+8:], 0)
+				releaseNextEquipRow(slot, false, i)
 				removedFromInv++
 			}
 		}
 		for i, item := range slot.Inventory.KeyItems {
 			if item.GaItemHandle == handle {
 				keyStart := invStart + CommonItemCount*InvRecordLen + InvKeyCountHeader
-				slot.Inventory.KeyItems[i] = InventoryItem{GaItemHandle: 0, Quantity: 0, Index: uint32(i)}
+				slot.Inventory.KeyItems[i] = InventoryItem{}
 				off := keyStart + i*InvRecordLen
 				if err := sa.CheckBounds(off, InvRecordLen, "RemoveItemFromSlot/key"); err != nil {
 					return false, err
 				}
 				binary.LittleEndian.PutUint32(slot.Data[off:], 0)
 				binary.LittleEndian.PutUint32(slot.Data[off+4:], 0)
-				binary.LittleEndian.PutUint32(slot.Data[off+8:], uint32(i))
+				binary.LittleEndian.PutUint32(slot.Data[off+8:], 0)
 			}
 		}
 		// Decrement common_item_count header at invStart-4 (mirrors the increment in addToInventory).
@@ -913,6 +928,7 @@ func removeItemFromSlot(slot *SaveSlot, handle uint32, fromInventory, fromStorag
 				binary.LittleEndian.PutUint32(slot.Data[off:], 0)
 				binary.LittleEndian.PutUint32(slot.Data[off+4:], 0)
 				binary.LittleEndian.PutUint32(slot.Data[off+8:], 0)
+				releaseNextEquipRow(slot, true, i)
 				removed++
 			}
 		}
@@ -933,6 +949,12 @@ func removeItemFromSlot(slot *SaveSlot, handle uint32, fromInventory, fromStorag
 			}
 		}
 	}
+	return dropUnreferencedGaItem(slot, handle), nil
+}
+
+// dropUnreferencedGaItem removes the GaMap entry and GaItem record of a handle
+// that no container record and no weapon references any more.
+func dropUnreferencedGaItem(slot *SaveSlot, handle uint32) bool {
 	// Remove from GaMap only if the handle is now absent from both lists.
 	stillPresent := false
 	for _, item := range slot.Inventory.CommonItems {
@@ -971,7 +993,7 @@ func removeItemFromSlot(slot *SaveSlot, handle uint32, fromInventory, fromStorag
 			}
 		}
 	}
-	return gaRemoved, nil
+	return gaRemoved
 }
 
 // RemoveItemByBaseID removes an item from inventory by its base item ID (e.g. 0x40002198).
@@ -1021,11 +1043,8 @@ func storageRecordOffset(slot *SaveSlot, startOffset int, handle uint32) (int, e
 // stride of two. Keeping the base even also keeps every consecutive write in
 // a distinct game-side bucket.
 //
-// Inventory and Storage use different floors: Inventory reserves indexes up
-// to InvEquipReservedMax for equipped gear (T050/T210), while Storage has no
-// such reserved range — native Storage records start as low as Index=2
-// (T310) — so callers must pass the floor appropriate to the container
-// rather than sharing InvEquipReservedMax.
+// Reorder and repair pass InvEquipReservedMax+2 as the floor. Added and moved
+// records pass 2, the first index the game uses in either container.
 func nextAcquisitionWriteIndex(next, floor uint32) uint32 {
 	if next < floor {
 		next = floor
@@ -1077,8 +1096,7 @@ func nextStorageAcquisitionIndex(slot *SaveSlot) uint32 {
 //
 // Native contract rules:
 //   - NextAcquisitionSortId holds the next free bucket: writtenIndex/2 + 1.
-//   - NextEquipIndex = 128 + last_occupied_index (where last_occupied_index is the 0-based
-//     physical index of the last non-empty record in the 1920-slot Storage table).
+//   - NextEquipIndex: see raiseNextEquipIndex.
 func applyStorageCountersAfterWrite(slot *SaveSlot, writtenIndex uint32) {
 	if slot == nil {
 		return
@@ -1087,25 +1105,188 @@ func applyStorageCountersAfterWrite(slot *SaveSlot, writtenIndex uint32) {
 	if slot.Storage.nextAcqSortIdOff > 0 && slot.Storage.nextAcqSortIdOff+4 <= len(slot.Data) {
 		binary.LittleEndian.PutUint32(slot.Data[slot.Storage.nextAcqSortIdOff:], slot.Storage.NextAcquisitionSortId)
 	}
+	raiseNextEquipIndex(slot, true)
+}
 
-	startOffset := slot.StorageBoxOffset + StorageHeaderSkip
-	lastOccupied := -1
-	for i := 0; i < StorageCommonCount; i++ {
-		off := startOffset + i*InvRecordLen
+// advanceInventoryCountersAfterWrite applies the counter contract after
+// new Inventory.CommonItems records were written, the highest of them with
+// acquisition index maxIndex.
+//
+// VERIFIED NATIVE SAVE CONTRACT — DO NOT CHANGE WITHOUT NEW NATIVE SAVE
+// EVIDENCE AND A REGRESSION TEST. Evidence: T050/T210 (433 -> 434 on a Throwing
+// Dagger appended after the last row) and saves written by game 1.17.2.
+// Invariant: NextEquipIndex follows the top row, see raiseNextEquipIndex. Never reconcile it to NextAcquisitionSortId or
+// to the record's Index (that caused CE-108255-1).
+func advanceInventoryCountersAfterWrite(slot *SaveSlot, maxIndex uint32) {
+	if slot.Inventory.NextAcquisitionSortId <= maxIndex {
+		slot.Inventory.NextAcquisitionSortId = maxIndex + 1
+		if slot.Inventory.nextAcqSortIdOff > 0 {
+			writeInventoryAcquisitionCounter(slot)
+		}
+	}
+	raiseNextEquipIndex(slot, false)
+}
+
+// equipIndexContainer returns what the NextEquipIndex rule needs to know about
+// a container: its counter, the start and size of its CommonItems rows, and the
+// key-item count the counter is based on.
+func equipIndexContainer(slot *SaveSlot, storage bool) (equip *EquipInventoryData, start, rows, base int) {
+	if storage {
+		return &slot.Storage, slot.StorageBoxOffset + StorageHeaderSkip, StorageCommonCount, StorageKeyCount
+	}
+	return &slot.Inventory, slot.MagicOffset + InvStartFromMagic, CommonItemCount, KeyItemCount
+}
+
+// raiseNextEquipIndex applies the game's rule for NextEquipIndex after a write:
+// key-item count (384 held, 128 storage) + the top CommonItems row. Filling a
+// gap leaves it unchanged. Call it after the record is in slot.Data.
+func raiseNextEquipIndex(slot *SaveSlot, storage bool) {
+	equip, start, rows, base := equipIndexContainer(slot, storage)
+	last := -1
+	for row := 0; row < rows && start+(row+1)*InvRecordLen <= len(slot.Data); row++ {
+		h := binary.LittleEndian.Uint32(slot.Data[start+row*InvRecordLen:])
+		if h != GaHandleEmpty && h != GaHandleInvalid {
+			last = row
+		}
+	}
+	if next := uint32(base + last); last >= 0 && next > equip.NextEquipIndex {
+		equip.NextEquipIndex = next
+	}
+	writeNextEquipIndex(slot, equip)
+}
+
+// releaseNextEquipRow applies the other half of the rule: when the game empties
+// the row NextEquipIndex points at, it lowers the counter by exactly one. It
+// does not look for the new top row, so the counter can stay above it, and
+// emptying any other row changes nothing. Verified on game 1.17.2 in both
+// containers (held 421 -> 420 with row 35 left on top, storage 131 -> 130 with
+// row 1 left on top). Call it once per emptied CommonItems row.
+func releaseNextEquipRow(slot *SaveSlot, storage bool, row int) {
+	equip, _, _, base := equipIndexContainer(slot, storage)
+	if row < 0 || equip.NextEquipIndex != uint32(base+row) {
+		return
+	}
+	equip.NextEquipIndex--
+	writeNextEquipIndex(slot, equip)
+}
+
+// ReleaseRecordRow updates NextEquipIndex after a caller outside core emptied a
+// CommonItems row.
+func ReleaseRecordRow(slot *SaveSlot, storage bool, row int) {
+	releaseNextEquipRow(slot, storage, row)
+}
+
+func writeNextEquipIndex(slot *SaveSlot, equip *EquipInventoryData) {
+	if equip.nextEquipIndexOff > 0 && equip.nextEquipIndexOff+4 <= len(slot.Data) {
+		binary.LittleEndian.PutUint32(slot.Data[equip.nextEquipIndexOff:], equip.NextEquipIndex)
+	}
+}
+
+// writeInventoryAcquisitionCounter stores Inventory.NextAcquisitionSortId in the
+// save. In memory the field is a high-water mark over raw indices (highest
+// Index + 1); the game stores the next free BUCKET, highest Index/2 + 1, exactly
+// as Storage does, and gives its next record Index = 2*bucket + 1. Writing the
+// raw mark doubled every later index the game assigned. Never lowers the counter.
+func writeInventoryAcquisitionCounter(slot *SaveSlot) {
+	off := slot.Inventory.nextAcqSortIdOff
+	bucket := (slot.Inventory.NextAcquisitionSortId + 1) / 2
+	if bucket > binary.LittleEndian.Uint32(slot.Data[off:]) {
+		binary.LittleEndian.PutUint32(slot.Data[off:], bucket)
+	}
+}
+
+// NextRecordIndex returns the acquisition index core would give the next new
+// CommonItems record of the container; consecutive records step by 2.
+func NextRecordIndex(slot *SaveSlot, storage bool) uint32 {
+	if storage {
+		return nextStorageAcquisitionIndex(slot)
+	}
+	return nextInventoryBucketIndex(slot) + 1
+}
+
+// nextInventoryBucketIndex returns the even index of the held inventory's next
+// free bucket. The game shows a record as new (yellow mark) while the low bit of
+// its Index is set and clears the bit once the player has seen it, so a new
+// record takes this value + 1 and one the player already saw takes it as is.
+func nextInventoryBucketIndex(slot *SaveSlot) uint32 {
+	return nextAcquisitionWriteIndex(slot.Inventory.NextAcquisitionSortId, 2)
+}
+
+// refreshInventoryStackIndex gives a held stack whose quantity grew the index
+// the game gives it: the next free bucket, with the "new" bit kept. The record
+// starts at off. NextEquipIndex does not change, because no row is taken.
+func refreshInventoryStackIndex(slot *SaveSlot, item *InventoryItem, off int) error {
+	if off < 0 || off+InvRecordLen > len(slot.Data) {
+		return fmt.Errorf("refreshInventoryStackIndex: record offset %d out of bounds", off)
+	}
+	item.Index = nextInventoryBucketIndex(slot) | item.Index&1
+	binary.LittleEndian.PutUint32(slot.Data[off+8:], item.Index)
+	slot.Inventory.NextAcquisitionSortId = item.Index + 1
+	if slot.Inventory.nextAcqSortIdOff > 0 {
+		writeInventoryAcquisitionCounter(slot)
+	}
+	return nil
+}
+
+// RefreshGrownStack re-indexes a stack after a caller outside core raised its
+// quantity in slot.Data. The record starts at off.
+func RefreshGrownStack(slot *SaveSlot, storage bool, item *InventoryItem, off int) error {
+	if !storage {
+		return refreshInventoryStackIndex(slot, item, off)
+	}
+	if off < 0 || off+InvRecordLen > len(slot.Data) {
+		return fmt.Errorf("RefreshGrownStack: record offset %d out of bounds", off)
+	}
+	item.Index = nextStorageAcquisitionIndex(slot)
+	binary.LittleEndian.PutUint32(slot.Data[off+8:], item.Index)
+	applyStorageCountersAfterWrite(slot, item.Index)
+	return nil
+}
+
+// AdvanceRecordCounters updates the container counters after records were
+// written into empty CommonItems rows outside addToInventory.
+func AdvanceRecordCounters(slot *SaveSlot, storage bool, maxIndex uint32) {
+	if storage {
+		applyStorageCountersAfterWrite(slot, maxIndex)
+		return
+	}
+	advanceInventoryCountersAfterWrite(slot, maxIndex)
+}
+
+// StorageRecordRows maps each slot.Storage.CommonItems entry to the physical row
+// holding it, or -1 when the entry has no record (empty or not in slot.Data).
+func StorageRecordRows(slot *SaveSlot) []int {
+	rows := make([]int, len(slot.Storage.CommonItems))
+	physical := make(map[InventoryItem][]int)
+	start := slot.StorageBoxOffset + StorageHeaderSkip
+	for i := 0; slot.StorageBoxOffset > 0 && i < StorageCommonCount; i++ {
+		off := start + i*InvRecordLen
 		if off+InvRecordLen > len(slot.Data) {
 			break
 		}
-		h := binary.LittleEndian.Uint32(slot.Data[off:])
-		if h != GaHandleEmpty && h != GaHandleInvalid {
-			lastOccupied = i
+		record := InventoryItem{
+			GaItemHandle: binary.LittleEndian.Uint32(slot.Data[off:]),
+			Quantity:     binary.LittleEndian.Uint32(slot.Data[off+4:]),
+			Index:        binary.LittleEndian.Uint32(slot.Data[off+8:]),
+		}
+		physical[record] = append(physical[record], i)
+	}
+	for i, item := range slot.Storage.CommonItems {
+		rows[i] = -1
+		if item.GaItemHandle == GaHandleEmpty || item.GaItemHandle == GaHandleInvalid {
+			continue
+		}
+		if found := physical[item]; len(found) > 0 {
+			rows[i], physical[item] = found[0], found[1:]
 		}
 	}
-	if lastOccupied >= 0 {
-		slot.Storage.NextEquipIndex = uint32(128 + lastOccupied)
-		if slot.Storage.nextEquipIndexOff > 0 && slot.Storage.nextEquipIndexOff+4 <= len(slot.Data) {
-			binary.LittleEndian.PutUint32(slot.Data[slot.Storage.nextEquipIndexOff:], slot.Storage.NextEquipIndex)
-		}
-	}
+	return rows
+}
+
+// StorageRecordOffset returns the byte offset of the first storage record with
+// the handle.
+func StorageRecordOffset(slot *SaveSlot, handle uint32) (int, error) {
+	return storageRecordOffset(slot, slot.StorageBoxOffset+StorageHeaderSkip, handle)
 }
 
 // allowDuplicate: when true, always append a NEW physical record even if a record
@@ -1154,13 +1335,7 @@ func addToInventory(slot *SaveSlot, handle uint32, qty uint32, isStorage bool, a
 				}
 				binary.LittleEndian.PutUint32(slot.Data[off:], qty)
 				if qty > oldQty {
-					newAcq := nextStorageAcquisitionIndex(slot)
-					(*items)[i].Index = newAcq
-					if err := sa.CheckBounds(binOff+8, 4, "addToInventory/update-index"); err != nil {
-						return err
-					}
-					binary.LittleEndian.PutUint32(slot.Data[binOff+8:], newAcq)
-					applyStorageCountersAfterWrite(slot, newAcq)
+					return RefreshGrownStack(slot, true, &(*items)[i], binOff)
 				}
 				return nil
 			} else {
@@ -1169,6 +1344,9 @@ func addToInventory(slot *SaveSlot, handle uint32, qty uint32, isStorage bool, a
 					return err
 				}
 				binary.LittleEndian.PutUint32(slot.Data[off:], qty)
+				if qty > oldQty {
+					return refreshInventoryStackIndex(slot, &(*items)[i], off-4)
+				}
 				return nil
 			}
 		}
@@ -1239,8 +1417,7 @@ func addToInventory(slot *SaveSlot, handle uint32, qty uint32, isStorage bool, a
 		// (T050/T210 native evidence: mark 968 -> new record Index 969), which
 		// keeps every mark even so consecutive writes still land in distinct
 		// game-side sort buckets.
-		mark := nextAcquisitionWriteIndex(slot.Inventory.NextAcquisitionSortId, InvEquipReservedMax+2)
-		acqIdx := mark + 1
+		acqIdx := nextInventoryBucketIndex(slot) + 1
 
 		(*items)[emptyIdx] = InventoryItem{GaItemHandle: handle, Quantity: qty, Index: acqIdx}
 		off := startOffset + emptyIdx*InvRecordLen
@@ -1251,28 +1428,7 @@ func addToInventory(slot *SaveSlot, handle uint32, qty uint32, isStorage bool, a
 		binary.LittleEndian.PutUint32(slot.Data[off+4:], qty)
 		binary.LittleEndian.PutUint32(slot.Data[off+8:], acqIdx)
 
-		slot.Inventory.NextAcquisitionSortId = acqIdx + 1
-		if slot.Inventory.nextAcqSortIdOff > 0 {
-			binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextAcqSortIdOff:], slot.Inventory.NextAcquisitionSortId)
-		}
-
-		// A genuinely new Inventory.CommonItems record advances NextEquipIndex by
-		// exactly one (T050/T210 native evidence: 433 -> 434 on the same Throwing
-		// Dagger add). This is a local, per-insert step scoped to this new-record
-		// branch — not the global load-time reconcile that forced NextEquipIndex up
-		// to NextAcquisitionSortId and caused CE-108255-1 — and it must never set
-		// NextEquipIndex to the item's own Index.
-		//
-		// VERIFIED NATIVE SAVE CONTRACT — DO NOT CHANGE WITHOUT NEW NATIVE SAVE
-		// EVIDENCE AND A REGRESSION TEST. Evidence: T050/T210 (see
-		// writer_new_inventory_record_counters_test.go,
-		// next_equip_index_test.go). Invariant: NextEquipIndex increments by
-		// exactly 1 per genuinely new Inventory.CommonItems record — never a
-		// reconciliation to NextAcquisitionSortId or to the record's Index.
-		slot.Inventory.NextEquipIndex++
-		if slot.Inventory.nextEquipIndexOff > 0 {
-			binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextEquipIndexOff:], slot.Inventory.NextEquipIndex)
-		}
+		advanceInventoryCountersAfterWrite(slot, acqIdx)
 
 		// Increment common_item_count header at invStart-4.
 		// The game uses this as the insertion point and full check (== CommonItemCount → full).
@@ -1325,10 +1481,17 @@ func addToKeyItems(slot *SaveSlot, handle uint32, qty uint32) error {
 		if err := sa.CheckBounds(off+4, 4, "addToKeyItems/update"); err != nil {
 			return err
 		}
+		oldQty := binary.LittleEndian.Uint32(slot.Data[off+4:])
 		binary.LittleEndian.PutUint32(slot.Data[off+4:], qty)
+		record := InventoryItem{GaItemHandle: handle, Quantity: qty, Index: binary.LittleEndian.Uint32(slot.Data[off+8:])}
+		if qty > oldQty {
+			if err := refreshInventoryStackIndex(slot, &record, off); err != nil {
+				return err
+			}
+		}
 		for idx := range slot.Inventory.KeyItems {
 			if slot.Inventory.KeyItems[idx].GaItemHandle == handle {
-				slot.Inventory.KeyItems[idx].Quantity = qty
+				slot.Inventory.KeyItems[idx] = record
 			}
 		}
 		return nil
@@ -1350,7 +1513,7 @@ func addToKeyItems(slot *SaveSlot, handle uint32, qty uint32) error {
 		return io.ErrShortBuffer // All KeyItems slots occupied
 	}
 
-	acqIdx := nextAcquisitionWriteIndex(slot.Inventory.NextAcquisitionSortId, InvEquipReservedMax+2)
+	acqIdx := nextInventoryBucketIndex(slot) + 1
 	off := keyStart + emptyIdx*InvRecordLen
 	if err := sa.CheckBounds(off, InvRecordLen, "addToKeyItems/insert"); err != nil {
 		return err
@@ -1361,7 +1524,7 @@ func addToKeyItems(slot *SaveSlot, handle uint32, qty uint32) error {
 
 	slot.Inventory.NextAcquisitionSortId = acqIdx + 1
 	if slot.Inventory.nextAcqSortIdOff > 0 {
-		binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextAcqSortIdOff:], slot.Inventory.NextAcquisitionSortId)
+		writeInventoryAcquisitionCounter(slot)
 	}
 
 	// key_count header, sitting immediately before the KeyItems array.
@@ -1809,6 +1972,8 @@ func PatchWeaponAoW(slot *SaveSlot, weaponHandle, newAoWItemID uint32) error {
 	if newAoWItemID>>28 != 8 {
 		return fmt.Errorf("PatchWeaponAoW: newAoWItemID 0x%08X is not an Ash of War item ID", newAoWItemID)
 	}
+
+	restoreNativeGaItemOrder(slot)
 
 	// Allocate a fresh AoW GaItem. Never reuse an existing AoW handle —
 	// shared handles between weapons cause EXCEPTION_ACCESS_VIOLATION on game load.

@@ -322,13 +322,14 @@ for the contrasting Inventory-side rules.
   [43 → Verified native save-write evidence](43-transactional-item-adding.md#verified-native-save-write-evidence);
   this chapter states only the counter values the context preserves.
 
-**Already-populated Storage counter behavior is not established by
-T310/T330/T352.** The writer's current `default` branch (in
-`addToInventory`'s Storage counter switch) — which leaves `NextEquipIndex`
-untouched and advances `NextAcquisitionSortId` as a high-water mark — is the
-existing fallback implementation, unmodified by this evidence. It is **not**
-asserted here as a verified native-save contract; changing it would require
-separate native-save evidence and a regression test.
+**Storage that already holds records** follows the same rules as the held
+inventory (game 1.17.2), with a base of 128 for `NextEquipIndex`:
+
+- a new record gets `Index = 2 * NextAcquisitionSortId`, always even, and the
+  counter goes up by one; a growing stack also takes the next bucket;
+- a record above the current top row raises `NextEquipIndex` to `128 + row`,
+  filling a gap leaves it alone, and emptying the row it points at lowers it by
+  exactly one. Taking the only item out of Storage leaves 127.
 
 ---
 

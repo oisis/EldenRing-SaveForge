@@ -19,6 +19,10 @@ interface Props {
     platform: string | null;
     onAfterLoad: (platform: string) => Promise<void> | void;
     onClose: () => void;
+    // Receives every failed operation, so the caller can handle a changed SSH host key.
+    onDeployError?: (target: string, error: unknown) => void;
+    // Changes when the backup list has to be read again.
+    reloadKey?: number;
 }
 
 type EditState = {name: string; tags: string; desc: string} | null;
@@ -42,7 +46,7 @@ function formatTimestamp(ts: string): string {
     }
 }
 
-export function SaveManagerModal({targets, initialTarget, platform, onAfterLoad, onClose}: Props) {
+export function SaveManagerModal({targets, initialTarget, platform, onAfterLoad, onClose, onDeployError, reloadKey}: Props) {
     const [selectedTarget, setSelectedTarget] = useState(initialTarget || (targets[0]?.name ?? ''));
     const [backups, setBackups] = useState<deploy.SaveBackupEntry[]>([]);
     const [loading, setLoading] = useState(false);
@@ -62,13 +66,14 @@ export function SaveManagerModal({targets, initialTarget, platform, onAfterLoad,
             }));
         } catch (e) {
             toast.error(String(e));
+            onDeployError?.(target, e);
             setBackups([]);
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [onDeployError]);
 
-    useEffect(() => { loadBackups(selectedTarget); }, [selectedTarget, loadBackups]);
+    useEffect(() => { loadBackups(selectedTarget); }, [selectedTarget, loadBackups, reloadKey]);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -82,7 +87,7 @@ export function SaveManagerModal({targets, initialTarget, platform, onAfterLoad,
 
     const withBusy = async (fn: () => Promise<void>) => {
         setBusy(true);
-        try { await fn(); } catch (e) { toast.error(String(e)); } finally { setBusy(false); }
+        try { await fn(); } catch (e) { toast.error(String(e)); onDeployError?.(selectedTarget, e); } finally { setBusy(false); }
     };
 
     const handleNewBackup = () => withBusy(async () => {
@@ -112,6 +117,7 @@ export function SaveManagerModal({targets, initialTarget, platform, onAfterLoad,
             await loadBackups(selectedTarget);
         } catch (e) {
             toast.error(String(e));
+            onDeployError?.(selectedTarget, e);
         } finally {
             setBusy(false);
         }

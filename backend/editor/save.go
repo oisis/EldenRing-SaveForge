@@ -23,15 +23,15 @@ type HandlesByUID map[string]uint32
 // ApplyWorkspaceSave is the Phase 4B commit path. It validates the
 // workspace, rejects out-of-scope or unsafe edits, then writes a
 // reorder + add + transfer + remove + weapon-upgrade + pending-AoW plan
-// into slot.Data via the wipe-and-replay layout plus targeted GaItem
+// into slot.Data in place (existing records never move) plus targeted GaItem
 // patches.
 //
 // In scope for Phase 4B (extends Phase 3B):
 //   - reorder existing editable items within their original container
 //   - transfer existing editable items between Inventory and Storage —
 //     OriginalHandle is preserved, the GaItem stays in place, and only
-//     the inventory record is moved; old record is wiped by the layout
-//     rebuild
+//     the inventory record is moved; the old row is cleared and the record
+//     takes an empty row of the destination
 //   - remove existing editable items from the workspace — their record
 //     is absent from both containers post-save; GaItem stays in
 //     slot.GaItems / slot.GaMap (conservative no-GC policy — see notes
@@ -64,7 +64,7 @@ type HandlesByUID map[string]uint32
 // GaItem GC policy (Phase 3B):
 //   - Removed items leave their GaItem record orphaned in slot.GaItems
 //     and slot.GaMap. No record in slot.Data references them after the
-//     layout rebuild, so they do not show up in any container.
+//     save, so they do not show up in any container.
 //   - We do NOT call RepairOrphanedGaItems automatically. The trade-off
 //     is a small amount of wasted GaItem array space versus the safety
 //     risk of an under-tested GC sweep mutating shared state.
@@ -92,10 +92,10 @@ func ApplyWorkspaceSave(slot *core.SaveSlot, snap *InventoryWorkspaceSnapshot, b
 	// item at a time while others remain unfixed. Only errors that would
 	// corrupt the physical write are blocking.
 	nonBlocking := map[string]bool{
-		CodeDuplicateUID:      true,
-		CodeDuplicateHandle:   true,
-		CodeUpgradeOutOfRange: true,
-		CodePendingAoWUnknown: true,
+		CodeDuplicateUID:       true,
+		CodeDuplicateHandle:    true,
+		CodeUpgradeOutOfRange:  true,
+		CodePendingAoWUnknown:  true,
 		CodePendingAoWConflict: true,
 	}
 	var blockingErr *WorkspaceValidationIssue
@@ -123,12 +123,10 @@ func ApplyWorkspaceSave(slot *core.SaveSlot, snap *InventoryWorkspaceSnapshot, b
 	}
 	// Note: transfer and remove are now in-scope. We still compute the
 	// plans up-front so any future per-action validation has a single
-	// well-tested entry point. The wipe-and-replay layout below
-	// naturally realises these plans without needing per-record patches:
-	// removed items don't appear in either container's editable list,
-	// so they're not re-emitted; transferred items appear in their new
-	// container's editable list, so they're emitted there with their
-	// original handle preserved.
+	// well-tested entry point. The layout below realises these plans:
+	// rows of removed and transferred-out items are cleared; transferred
+	// items appear in their new container's editable list, so they're
+	// written there with their original handle preserved.
 	_ = detectRemovedEditableHandles(snap, baseline)
 	_ = detectTransferredEditableItems(snap, baseline)
 
@@ -149,6 +147,20 @@ func ApplyWorkspaceSave(slot *core.SaveSlot, snap *InventoryWorkspaceSnapshot, b
 	}
 	if err := validatePassThroughIndices(snap.UnsupportedStorageRecords, core.StorageCommonCount, "storage"); err != nil {
 		return nil, err
+	}
+
+	// ── Step 0: free the rows of removed and transferred-out records and
+	// unequip them before a new record can reuse a freed row
+	links := core.LiveEquipmentLinks(slot)
+	for _, kind := range []ContainerKind{ContainerInventory, ContainerStorage} {
+		if err := clearDepartedRecords(slot, snap, kind, baseline); err != nil {
+			return nil, fmt.Errorf("ApplyWorkspaceSave: %w", err)
+		}
+	}
+	core.ReconcileInventoryHeader(slot)
+	core.ReconcileStorageHeader(slot)
+	if err := links.ClearBroken(slot); err != nil {
+		return nil, fmt.Errorf("ApplyWorkspaceSave: %w", err)
 	}
 
 	// ── Step 1: add new editable items ────────────────────────────
@@ -187,7 +199,7 @@ func ApplyWorkspaceSave(slot *core.SaveSlot, snap *InventoryWorkspaceSnapshot, b
 		return nil, fmt.Errorf("ApplyWorkspaceSave: %w", err)
 	}
 
-	// ── Step 3: wipe + replay record layouts in both containers ───
+	// ── Step 3: write both containers, keeping existing rows ──────
 	if err := writeContainerLayout(slot, snap, ContainerInventory, baseline); err != nil {
 		return nil, fmt.Errorf("ApplyWorkspaceSave: write inventory: %w", err)
 	}
@@ -378,8 +390,8 @@ func currentEditableContainerMap(snap *InventoryWorkspaceSnapshot) map[string]Co
 // considered — they're not in the baseline to begin with. Used by
 // callers that want to know which removals are about to be committed
 // (e.g., for future GC bookkeeping or telemetry); the actual record
-// removal happens implicitly via the wipe-and-replay layout, which
-// only emits items present in the workspace.
+// removal happens in clearDepartedRecords, which keeps only the rows of
+// items present in the workspace.
 func detectRemovedEditableHandles(snap *InventoryWorkspaceSnapshot, baseline map[string]ContainerKind) []string {
 	if baseline == nil {
 		return nil
@@ -398,8 +410,8 @@ func detectRemovedEditableHandles(snap *InventoryWorkspaceSnapshot, baseline map
 // container differs in the current workspace, mapped (by UID) to their
 // new container. Added items are ignored (no baseline entry). Reorder
 // within the same container is not flagged. Used the same way as
-// detectRemovedEditableHandles — informational; the wipe-and-replay
-// layout realises the move by emitting the item in its new container.
+// detectRemovedEditableHandles — informational; the save realises the move
+// by writing the item into its new container.
 func detectTransferredEditableItems(snap *InventoryWorkspaceSnapshot, baseline map[string]ContainerKind) map[string]ContainerKind {
 	if baseline == nil {
 		return nil
@@ -446,8 +458,8 @@ func validatePassThroughIndices(records []RawInventoryRecord, capacity int, kind
 //
 // For stackable items (talisman / goods) that already have a synthetic
 // handle in GaMap, we reuse it directly and skip AddItemsToSlotBatch.
-// The wipe-and-replay step then writes a record with that handle at
-// our chosen position with the workspace's quantity.
+// writeContainerLayout then writes a record with that handle into an empty
+// row with the workspace's quantity.
 func executeAdds(slot *core.SaveSlot, snap *InventoryWorkspaceSnapshot, handles HandlesByUID) error {
 	// Gather pointers so we can mutate OriginalHandle in place.
 	added := []*EditableItem{}
@@ -522,228 +534,199 @@ func executeWeaponPatches(slot *core.SaveSlot, items []EditableItem) error {
 	return nil
 }
 
-// writeContainerLayout wipes the entire CommonItems region of one
-// container in slot.Data and rewrites it as:
-//   - pass-through records pinned at their original SlotIndex with
-//     their original AcquisitionIndex
-//   - editable records placed at the next free physical slot in
-//     workspace Position order, with fresh stride-2 AcquisitionIndex
-//     values starting just above the current NextAcquisitionSortId
-//
-// Pre-conditions enforced before reaching this function (in
-// ApplyWorkspaceSave): pass-through SlotIndex uniqueness, capacity.
-//
-// In-memory state:
-//   - Inventory uses a pre-sized CommonItems array of length
-//     CommonItemCount; entries at non-occupied slots remain zero
-//     (handle = GaHandleEmpty).
-//   - Storage uses a compacted CommonItems list (only non-empty
-//     entries, in physical slot order) — matching ReadStorage's parse
-//     convention.
-func writeContainerLayout(slot *core.SaveSlot, snap *InventoryWorkspaceSnapshot, kind ContainerKind, baseline map[string]ContainerKind) error {
-	var (
-		editables   []EditableItem
-		passthrough []RawInventoryRecord
-		startOff    int
-		capacity    int
-		equip       *core.EquipInventoryData
-	)
+// containerRegion describes the CommonItems block of one container together
+// with the workspace records that belong to it.
+type containerRegion struct {
+	editables   []EditableItem
+	passthrough []RawInventoryRecord
+	startOff    int
+	capacity    int
+	equip       *core.EquipInventoryData
+}
+
+// resolveContainerRegion returns ok=false for a container that does not exist
+// in the slot and has nothing to write.
+func resolveContainerRegion(slot *core.SaveSlot, snap *InventoryWorkspaceSnapshot, kind ContainerKind) (containerRegion, bool, error) {
+	r := containerRegion{}
+	var missing bool
 	if kind == ContainerInventory {
-		editables = snap.InventoryItems
-		passthrough = snap.UnsupportedInventoryRecords
-		if slot.MagicOffset <= 0 {
-			if len(editables) == 0 && len(passthrough) == 0 {
-				return nil
-			}
-			return fmt.Errorf("inventory MagicOffset=0 but workspace has %d editable + %d pass-through",
-				len(editables), len(passthrough))
-		}
-		startOff = slot.MagicOffset + core.InvStartFromMagic
-		capacity = core.CommonItemCount
-		equip = &slot.Inventory
+		r = containerRegion{snap.InventoryItems, snap.UnsupportedInventoryRecords,
+			slot.MagicOffset + core.InvStartFromMagic, core.CommonItemCount, &slot.Inventory}
+		missing = slot.MagicOffset <= 0
 	} else {
-		editables = snap.StorageItems
-		passthrough = snap.UnsupportedStorageRecords
-		if slot.StorageBoxOffset == 0 {
-			if len(editables) == 0 && len(passthrough) == 0 {
-				return nil
-			}
-			return fmt.Errorf("storage offset=0 but workspace has %d editable + %d pass-through",
-				len(editables), len(passthrough))
+		r = containerRegion{snap.StorageItems, snap.UnsupportedStorageRecords,
+			slot.StorageBoxOffset + core.StorageHeaderSkip, core.StorageCommonCount, &slot.Storage}
+		missing = slot.StorageBoxOffset == 0
+	}
+	if missing {
+		if len(r.editables) == 0 && len(r.passthrough) == 0 {
+			return r, false, nil
 		}
-		startOff = slot.StorageBoxOffset + core.StorageHeaderSkip
-		capacity = core.StorageCommonCount
-		equip = &slot.Storage
+		return r, false, fmt.Errorf("%s offset=0 but workspace has %d editable + %d pass-through",
+			kind, len(r.editables), len(r.passthrough))
 	}
+	if endOff := r.startOff + r.capacity*core.InvRecordLen; endOff > len(slot.Data) {
+		return r, false, fmt.Errorf("slot.Data too short for %s container (%d < %d)", kind, len(slot.Data), endOff)
+	}
+	return r, true, nil
+}
 
-	// Build occupied (pass-through pinned positions) and reserved
-	// acquisition indices so the stride-2 base doesn't collide.
-	occupied := make(map[int]bool, len(passthrough))
-	reservedAcq := make(map[uint32]bool, len(passthrough))
-	for _, p := range passthrough {
-		occupied[p.SlotIndex] = true
-		if p.Handle != core.GaHandleEmpty && p.Handle != core.GaHandleInvalid {
-			reservedAcq[p.AcquisitionIndex] = true
-		}
-	}
+// staysInPlace reports whether the item's record is already in this container,
+// so it keeps its physical row.
+func staysInPlace(it EditableItem, kind ContainerKind, baseline map[string]ContainerKind) bool {
+	return it.Source == ItemSourceOriginal && it.OriginalSlotIndex >= 0 && baseline[it.UID] == kind
+}
 
-	// Compute stride-2 base for editable items.
-	baseAcq := equip.NextAcquisitionSortId
-	if baseAcq <= core.InvEquipReservedMax {
-		baseAcq = core.InvEquipReservedMax + 1
-	}
-	if baseAcq%2 != 0 {
-		baseAcq++
-	}
-	for {
-		collision := false
-		for i := 0; i < len(editables); i++ {
-			if reservedAcq[baseAcq+uint32(i*2)] {
-				collision = true
-				break
-			}
-		}
-		if !collision {
-			break
-		}
-		baseAcq += 2
-	}
+func (r containerRegion) record(slot *core.SaveSlot, row int) []byte {
+	off := r.startOff + row*core.InvRecordLen
+	return slot.Data[off : off+core.InvRecordLen]
+}
 
-	// Verify slot.Data is large enough.
-	endOff := startOff + capacity*core.InvRecordLen
-	if endOff > len(slot.Data) {
-		return fmt.Errorf("slot.Data too short for %s container (%d < %d)", kind, len(slot.Data), endOff)
+func (r containerRegion) handleAt(slot *core.SaveSlot, row int) uint32 {
+	return binary.LittleEndian.Uint32(r.record(slot, row))
+}
+
+func (r containerRegion) isEmptyRow(slot *core.SaveSlot, row int) bool {
+	h := r.handleAt(slot, row)
+	return h == core.GaHandleEmpty || h == core.GaHandleInvalid
+}
+
+func writeInventoryRecord(dst []byte, handle, qty, acq uint32) {
+	binary.LittleEndian.PutUint32(dst, handle)
+	binary.LittleEndian.PutUint32(dst[4:], qty)
+	binary.LittleEndian.PutUint32(dst[8:], acq)
+}
+
+// clearDepartedRecords zeroes the rows of removed and transferred-out records.
+// Every other row keeps its bytes: equipment refers to physical rows.
+func clearDepartedRecords(slot *core.SaveSlot, snap *InventoryWorkspaceSnapshot, kind ContainerKind, baseline map[string]ContainerKind) error {
+	r, ok, err := resolveContainerRegion(slot, snap, kind)
+	if !ok {
+		return err
 	}
-
-	// Fidelity fast-path: when the item SET is unchanged — no adds, removes, or
-	// transfers, only possibly a reorder — keep every item at its ORIGINAL
-	// physical slot and reassign acquisition indices by reusing the existing
-	// pool of original indices in the new Position order. The game sorts the
-	// inventory by acquisition index, so reusing the pool realises a reorder
-	// without inventing new indices, advancing the counters, or moving items
-	// between physical slots. Crucially this path does NOT wipe the region, so
-	// empty slots keep the exact bytes the game wrote (e.g. the acq=1 sentinel
-	// in unused storage slots). Consequently a no-op save is byte-identical to
-	// the loaded file, a weapon upgrade / AoW edit touches only the GaItem (not
-	// inventory), and a pure reorder rewrites only the acquisition-index field
-	// of the items whose order changed. Only adds/removes/transfers fall
-	// through to the full wipe-and-replay below.
-	if containerSameItemSet(editables, kind, baseline) {
-		pool := make([]uint32, len(editables))
-		for i, it := range editables {
-			pool[i] = it.AcquisitionIndex
-		}
-		sort.Slice(pool, func(i, j int) bool { return pool[i] < pool[j] })
-
-		for _, p := range passthrough {
-			off := startOff + p.SlotIndex*core.InvRecordLen
-			binary.LittleEndian.PutUint32(slot.Data[off:], p.Handle)
-			binary.LittleEndian.PutUint32(slot.Data[off+4:], p.Quantity)
-			binary.LittleEndian.PutUint32(slot.Data[off+8:], p.AcquisitionIndex)
-		}
-		for i, it := range editables {
-			off := startOff + it.OriginalSlotIndex*core.InvRecordLen
-			binary.LittleEndian.PutUint32(slot.Data[off:], it.OriginalHandle)
-			binary.LittleEndian.PutUint32(slot.Data[off+4:], it.Quantity)
-			binary.LittleEndian.PutUint32(slot.Data[off+8:], pool[i])
-		}
-		rebuildInMemoryCommonItems(slot, startOff, capacity, equip, kind == ContainerInventory)
-		return nil
+	keep := make(map[int]bool, len(r.editables)+len(r.passthrough))
+	for _, p := range r.passthrough {
+		keep[p.SlotIndex] = true
 	}
-
-	// Wipe all CommonItems bytes.
-	for i := startOff; i < endOff; i++ {
-		slot.Data[i] = 0
-	}
-
-	// Write pass-through records.
-	for _, p := range passthrough {
-		off := startOff + p.SlotIndex*core.InvRecordLen
-		binary.LittleEndian.PutUint32(slot.Data[off:], p.Handle)
-		binary.LittleEndian.PutUint32(slot.Data[off+4:], p.Quantity)
-		binary.LittleEndian.PutUint32(slot.Data[off+8:], p.AcquisitionIndex)
-	}
-
-	// Write editable records at next free physical slot.
-	maxAcq := uint32(0)
-	for _, p := range passthrough {
-		if p.AcquisitionIndex > maxAcq {
-			maxAcq = p.AcquisitionIndex
+	for _, it := range r.editables {
+		if staysInPlace(it, kind, baseline) {
+			keep[it.OriginalSlotIndex] = true
 		}
 	}
-	nextFree := 0
-	for pos, it := range editables {
-		for nextFree < capacity && occupied[nextFree] {
-			nextFree++
+	for row := 0; row < r.capacity; row++ {
+		if !keep[row] && !r.isEmptyRow(slot, row) {
+			clear(r.record(slot, row))
+			core.ReleaseRecordRow(slot, kind == ContainerStorage, row)
 		}
-		if nextFree >= capacity {
-			return fmt.Errorf("%s container ran out of free slots after placing pass-through", kind)
-		}
-		acq := baseAcq + uint32(pos*2)
-		off := startOff + nextFree*core.InvRecordLen
-		binary.LittleEndian.PutUint32(slot.Data[off:], it.OriginalHandle)
-		binary.LittleEndian.PutUint32(slot.Data[off+4:], it.Quantity)
-		binary.LittleEndian.PutUint32(slot.Data[off+8:], acq)
-		if acq > maxAcq {
-			maxAcq = acq
-		}
-		nextFree++
 	}
-
-	// Rebuild in-memory CommonItems from binary.
-	rebuildInMemoryCommonItems(slot, startOff, capacity, equip, kind == ContainerInventory)
-
-	// Advance ONLY the acquisition/sort counter past the highest assigned Index.
-	// NextEquipIndex is a separate equip-list counter (NOT a visibility gate) and
-	// must be preserved exactly as the game wrote it — overwriting it corrupts the
-	// slot (CE-108255-1).
-	newNext := maxAcq + 1
-	equip.NextAcquisitionSortId = newNext
-	if off := equip.NextEquipIndexOff(); off > 0 && off+8 <= len(slot.Data) {
-		// off    → NextEquipIndex (left intact)
-		// off+4  → NextAcquisitionSortId
-		binary.LittleEndian.PutUint32(slot.Data[off+4:], newNext)
-	}
-
+	rebuildInMemoryCommonItems(slot, r.startOff, r.capacity, r.equip, kind == ContainerInventory)
 	return nil
 }
 
-// containerSameItemSet reports whether the container holds exactly the same
-// original items it was loaded with — no added items, no removed or
-// transferred items (the editable record set equals the baseline set for
-// this container). A reorder is allowed: the set is unchanged even if the
-// Position order differs. When true the caller can keep every item at its
-// original physical slot and reuse the original acquisition-index pool, so a
-// no-op save stays byte-identical and a reorder touches only index fields.
-//
-// Keyed by EditableItem.UID rather than OriginalHandle: a handle alone does
-// not identify a physical record (talisman handles are item-derived and
-// legitimately repeat across records), so a handle-keyed baseline can only
-// remember one of several same-handle records and miscounts baselineCount —
-// which previously forced a same-handle-in-two-containers item through the
-// full wipe-and-replay path on every save, even a no-op one.
-func containerSameItemSet(editables []EditableItem, kind ContainerKind, baseline map[string]ContainerKind) bool {
-	if baseline == nil {
-		return false
+// placeRecords assigns a physical row to every editable record. Records that
+// stay keep theirs; incoming ones take the row core already wrote for them or
+// else the first empty row. isNew marks the latter.
+func placeRecords(slot *core.SaveSlot, r containerRegion, kind ContainerKind, baseline map[string]ContainerKind) (rows []int, isNew []bool, err error) {
+	rows = make([]int, len(r.editables))
+	isNew = make([]bool, len(r.editables))
+	claimed := make(map[int]bool, len(r.editables)+len(r.passthrough))
+	for _, p := range r.passthrough {
+		claimed[p.SlotIndex] = true
 	}
-	baselineCount := 0
-	for _, c := range baseline {
-		if c == kind {
-			baselineCount++
+	for i, it := range r.editables {
+		rows[i] = -1
+		if staysInPlace(it, kind, baseline) {
+			rows[i] = it.OriginalSlotIndex
+			claimed[rows[i]] = true
 		}
 	}
-	if len(editables) != baselineCount {
-		return false
-	}
-	for _, it := range editables {
-		if it.Source != ItemSourceOriginal || it.OriginalSlotIndex < 0 {
-			return false // an added item
-		}
-		if baseline[it.UID] != kind {
-			return false // removed, transferred in, or moved between containers
+	for i, it := range r.editables {
+		for row := 0; rows[i] < 0 && row < r.capacity; row++ {
+			if !claimed[row] && r.handleAt(slot, row) == it.OriginalHandle {
+				rows[i] = row
+				claimed[row] = true
+			}
 		}
 	}
-	return true
+	free := 0
+	for i := range r.editables {
+		if rows[i] >= 0 {
+			continue
+		}
+		for free < r.capacity && (claimed[free] || !r.isEmptyRow(slot, free)) {
+			free++
+		}
+		if free >= r.capacity {
+			return nil, nil, fmt.Errorf("%s container ran out of free slots", kind)
+		}
+		rows[i], isNew[i] = free, true
+		claimed[free] = true
+	}
+	return rows, isNew, nil
+}
+
+// acquisitionPool returns the sorted indices to hand out in Position order: the
+// ones the records already own plus a fresh one, in an unused sort bucket, for
+// each new record. An unchanged order therefore keeps every index, and records
+// added at the end get the fresh ones.
+func acquisitionPool(slot *core.SaveSlot, r containerRegion, storage bool, rows []int, isNew []bool) []uint32 {
+	usedBuckets := make(map[uint32]bool)
+	for row := 0; row < r.capacity; row++ {
+		if !r.isEmptyRow(slot, row) {
+			usedBuckets[binary.LittleEndian.Uint32(r.record(slot, row)[8:])>>1] = true
+		}
+	}
+	pool := make([]uint32, len(rows))
+	next := core.NextRecordIndex(slot, storage)
+	for i, it := range r.editables {
+		switch {
+		case isNew[i]:
+			for usedBuckets[next>>1] {
+				next += 2
+			}
+			pool[i] = next
+			next += 2
+		case it.Source == ItemSourceOriginal && rows[i] == it.OriginalSlotIndex:
+			pool[i] = it.AcquisitionIndex
+		default: // written by core during executeAdds
+			pool[i] = binary.LittleEndian.Uint32(r.record(slot, rows[i])[8:])
+		}
+	}
+	sort.Slice(pool, func(i, j int) bool { return pool[i] < pool[j] })
+	return pool
+}
+
+// writeContainerLayout writes the workspace records of one container into
+// slot.Data without moving existing ones. The game sorts by acquisition index,
+// so a reorder only rewrites indices, and a no-op save is byte-identical.
+// Rows of departed records must already be cleared (clearDepartedRecords).
+func writeContainerLayout(slot *core.SaveSlot, snap *InventoryWorkspaceSnapshot, kind ContainerKind, baseline map[string]ContainerKind) error {
+	r, ok, err := resolveContainerRegion(slot, snap, kind)
+	if !ok {
+		return err
+	}
+	rows, isNew, err := placeRecords(slot, r, kind, baseline)
+	if err != nil {
+		return err
+	}
+	pool := acquisitionPool(slot, r, kind == ContainerStorage, rows, isNew)
+
+	for _, p := range r.passthrough {
+		writeInventoryRecord(r.record(slot, p.SlotIndex), p.Handle, p.Quantity, p.AcquisitionIndex)
+	}
+	incoming := 0
+	for i, it := range r.editables {
+		writeInventoryRecord(r.record(slot, rows[i]), it.OriginalHandle, it.Quantity, pool[i])
+		if !staysInPlace(it, kind, baseline) {
+			incoming++
+		}
+	}
+
+	rebuildInMemoryCommonItems(slot, r.startOff, r.capacity, r.equip, kind == ContainerInventory)
+	if incoming > 0 {
+		core.AdvanceRecordCounters(slot, kind == ContainerStorage, pool[len(pool)-1])
+	}
+	return nil
 }
 
 // rebuildInMemoryCommonItems syncs equip.CommonItems with the freshly

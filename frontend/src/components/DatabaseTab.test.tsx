@@ -741,3 +741,52 @@ describe('DatabaseTab', () => {
     // retry-style prompt. handleAdd's catch path drops it into the generic
     // error modal instead.
 });
+
+describe('DatabaseTab record modes and partial adds', () => {
+    const item = (recordMode: string, cap: number) => db.ItemEntry.createFrom({
+        id: 0x31, name: 'Probe Item', category: 'tools', subCategory: '',
+        maxInventory: cap, maxStorage: cap, maxUpgrade: 0, iconPath: '', flags: [], recordMode,
+    });
+    const capHit = (added: number, requested: number) => ({
+        added, requested, trimmed: [], capHit: 'storage_full',
+        freeInv: 0, freeStore: 0, neededInv: 0, neededStore: 1,
+    });
+    async function openAddModal(entry: db.ItemEntry, onItemsAdded = vi.fn()) {
+        mocks.GetItemList.mockResolvedValue([entry]);
+        renderTab({ category: 'tools', onItemsAdded });
+        fireEvent.click(await screen.findByRole('button', { name: 'Add Favorites (1)' }));
+        await screen.findByRole('button', { name: /^Add$/ });
+        return onItemsAdded;
+    }
+
+    it('decides copies vs stack from recordMode, not from the cap', async () => {
+        await openAddModal(item('quantity_stack', 1));
+        expect(screen.queryByText('Copies')).toBeNull();
+    });
+
+    it('offers copies for one-record-per-copy items whatever their cap', async () => {
+        await openAddModal(item('separate_instances', 99));
+        expect(screen.getAllByText('Copies').length).toBeGreaterThan(0);
+    });
+
+    it('reports what an earlier call added when a later one hits the cap', async () => {
+        const onItemsAdded = await openAddModal(item('separate_instances', 1));
+        mocks.AddItemsToCharacter
+            .mockResolvedValueOnce({ added: 2, requested: 2, trimmed: [], capHit: '' })
+            .mockResolvedValueOnce(capHit(0, 1));
+        fireEvent.change(screen.getAllByRole('spinbutton')[0], { target: { value: '2' } });
+        fireEvent.click(screen.getByRole('button', { name: /^Add$/ }));
+
+        expect(await screen.findByText(/2 \/ 3 items added\./)).toBeInTheDocument();
+        expect(onItemsAdded).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not refresh when the first call already hits the cap', async () => {
+        const onItemsAdded = await openAddModal(item('separate_instances', 1));
+        mocks.AddItemsToCharacter.mockResolvedValue(capHit(0, 2));
+        fireEvent.click(screen.getByRole('button', { name: /^Add$/ }));
+
+        expect(await screen.findByText(/0 \/ 2 items added\./)).toBeInTheDocument();
+        expect(onItemsAdded).not.toHaveBeenCalled();
+    });
+});

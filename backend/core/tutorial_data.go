@@ -22,9 +22,9 @@ import (
 // Source: er-save-manager src/er_save_manager/parser/world.py (TutorialDataChunk).
 // Verified empirically by save diff: buying Crafting Kit at Kalé added ID 2010.
 const (
-	TutorialDataHeaderLen = 8  // unk0x0 + unk0x2 + size
-	TutorialDataCountOff  = 8  // u32 count after header
-	TutorialDataIDsOff    = 12 // first ID after count
+	TutorialDataHeaderLen = 8    // unk0x0 + unk0x2 + size
+	TutorialDataCountOff  = 8    // u32 count after header
+	TutorialDataIDsOff    = 12   // first ID after count
 	TutorialDataMaxIDs    = 0xFF // (size - 4) / 4 = (0x400 - 4) / 4 = 255
 )
 
@@ -85,6 +85,11 @@ func AppendTutorialID(slot *SaveSlot, id uint32) error {
 	}
 	count := binary.LittleEndian.Uint32(slot.Data[off+TutorialDataCountOff:])
 	size := binary.LittleEndian.Uint32(slot.Data[off+4:])
+
+	// A corrupted count must not drive the scan or the write past the slot.
+	if count > TutorialDataMaxIDs || off+TutorialDataIDsOff+int(count+1)*4 > len(slot.Data) {
+		return fmt.Errorf("tutorial count %d out of range", count)
+	}
 
 	// Idempotency: scan existing IDs.
 	for i := uint32(0); i < count; i++ {

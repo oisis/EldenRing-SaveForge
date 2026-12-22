@@ -2,18 +2,21 @@ package application
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/oisis/EldenRing-SaveForge/backend/core"
 )
 
 // DiagnosticsReport is returned by RunDiagnostics* endpoints.
 type DiagnosticsReport struct {
-	Source    string           `json:"source"` // "loaded" or absolute file path
-	Slots     []SlotDiagResult `json:"slots"`
-	CanRepair bool             `json:"canRepair"` // true if any repairable issue found
+	Source      string           `json:"source"` // "loaded" or absolute file path
+	Slots       []SlotDiagResult `json:"slots"`
+	CanRepair   bool             `json:"canRepair"`   // true if any repairable issue found
+	BadChecksum bool             `json:"badChecksum"` // true if the file was damaged before loading
 }
 
-// SlotDiagResult wraps core.SlotDiagnostics with character name.
+// SlotDiagResult wraps core.SlotDiagnostics with character name. SlotIndex -1
+// stands for data shared by all characters; CharName then names that data.
 type SlotDiagResult struct {
 	SlotIndex int                    `json:"slotIndex"`
 	CharName  string                 `json:"charName"`
@@ -32,6 +35,15 @@ var repairableCategories = map[string]bool{
 	"dlc":        true,
 	"gaitemdata": true,
 	"storage":    true,
+}
+
+// checksumIssue has no automatic repair: which bytes are wrong is unknown.
+var checksumIssue = core.DiagnosticIssue{
+	Severity: core.SeverityWarning,
+	Category: "checksum",
+	Description: "The stored MD5 checksum does not match this data. The file was damaged or changed by a program " +
+		"that did not update the checksum. Saving writes a new checksum, so the game will accept the data as it is now. " +
+		"If you did not expect this, close the file without saving and restore a backup.",
 }
 
 func canRepairIssues(issues []core.DiagnosticIssue) bool {
@@ -60,12 +72,27 @@ func (a *App) RunDiagnosticsAllLoaded() (DiagnosticsReport, error) {
 
 	var slots []SlotDiagResult
 	var allIssues []core.DiagnosticIssue
+	badChecksum := false
+	for _, shared := range []struct {
+		block int
+		name  string
+	}{{core.UserData10Block, "Character list and settings"}, {core.UserData11Block, "Game parameters (regulation)"}} {
+		if slices.Contains(a.save.BadChecksums, shared.block) {
+			badChecksum = true
+			slots = append(slots, SlotDiagResult{SlotIndex: -1, CharName: shared.name, Issues: []core.DiagnosticIssue{checksumIssue}})
+		}
+	}
 	for i := range a.save.Slots {
 		slot := &a.save.Slots[i]
-		if slot.Version == 0 {
+		damaged := slices.Contains(a.save.BadChecksums, i) && (slot.Version != 0 || a.save.ActiveSlots[i])
+		if slot.Version == 0 && !damaged {
 			continue
 		}
 		diag := core.DiagnoseSaveCorruption(slot, i)
+		if damaged {
+			badChecksum = true
+			diag.Issues = append([]core.DiagnosticIssue{checksumIssue}, diag.Issues...)
+		}
 		if len(diag.Issues) == 0 {
 			continue
 		}
@@ -78,9 +105,10 @@ func (a *App) RunDiagnosticsAllLoaded() (DiagnosticsReport, error) {
 	}
 
 	return DiagnosticsReport{
-		Source:    "loaded",
-		Slots:     slots,
-		CanRepair: canRepairIssues(allIssues),
+		Source:      "loaded",
+		Slots:       slots,
+		CanRepair:   canRepairIssues(allIssues),
+		BadChecksum: badChecksum,
 	}, nil
 }
 

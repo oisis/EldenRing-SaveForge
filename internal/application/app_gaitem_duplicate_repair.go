@@ -134,12 +134,10 @@ func (a *App) ExecuteGaItemDuplicateRepair(req GaItemDuplicateExecuteRequest) (G
 
 	a.slotMu[charIdx].Lock()
 	defer a.slotMu[charIdx].Unlock()
-	token, ok := a.gaItemDedupTokens[req.AnalysisToken]
+	token, ok := a.takeGaItemDedupToken(req.AnalysisToken)
 	if !ok || req.AnalysisToken == "" {
 		return gaItemDedupCouldNotStart(result, gaItemMutationFailure("app", "analysis_stale", "Run GaItem duplicate analysis again before repairing.")), nil
 	}
-	delete(a.gaItemDedupTokens, req.AnalysisToken) // every recognized token is one-use
-
 	slot := &a.save.Slots[charIdx]
 	if token.CharacterIndex != charIdx || token.Handle != req.Handle || token.SaveGeneration != a.saveGeneration ||
 		token.SlotRevision != a.slotRevisions[charIdx] || !reflect.DeepEqual(core.SnapshotSlot(slot), token.Snapshot) {
@@ -237,6 +235,8 @@ func describeDuplicateCandidate(c core.GaItemDuplicateCandidate) GaItemDuplicate
 }
 
 func (a *App) issueGaItemDedupTokenLocked(charIdx int, slot *core.SaveSlot, handle uint32, candidates [2]core.GaItemDuplicateCandidate) string {
+	a.gaItemDedupMu.Lock()
+	defer a.gaItemDedupMu.Unlock()
 	if a.gaItemDedupTokens == nil {
 		a.gaItemDedupTokens = make(map[string]gaItemDedupToken)
 	}
@@ -253,7 +253,19 @@ func (a *App) issueGaItemDedupTokenLocked(charIdx int, slot *core.SaveSlot, hand
 	return token
 }
 
+// takeGaItemDedupToken removes and returns a token: every recognized token is
+// one-use.
+func (a *App) takeGaItemDedupToken(id string) (gaItemDedupToken, bool) {
+	a.gaItemDedupMu.Lock()
+	defer a.gaItemDedupMu.Unlock()
+	token, ok := a.gaItemDedupTokens[id]
+	delete(a.gaItemDedupTokens, id)
+	return token, ok
+}
+
 func (a *App) invalidateGaItemDedupTokensLocked(charIdx int) {
+	a.gaItemDedupMu.Lock()
+	defer a.gaItemDedupMu.Unlock()
 	for token, entry := range a.gaItemDedupTokens {
 		if entry.CharacterIndex == charIdx {
 			delete(a.gaItemDedupTokens, token)

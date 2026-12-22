@@ -40,7 +40,7 @@ func buildPCBND4Header(userData11Len int) []byte {
 	// Entry table (12 × 0x20 bytes starting at 0x40).
 	// Slot entries: [0x10 MD5 + 0x280000 data] each.
 	// UserData10:   [0x10 MD5 + 0x60000 data].
-	// UserData11:   no MD5 prefix, variable size.
+	// UserData11:   [0x10 MD5 + regulation], variable size.
 	const slotBlock = uint32(0x280010) // 0x10 MD5 + 0x280000 data
 	const ud10Block = uint32(0x60010)  // 0x10 MD5 + 0x60000 data
 	const nameStride = uint32(0x1A)    // 12 chars UTF-16LE + 2-byte null = 26 bytes
@@ -101,7 +101,19 @@ type SaveFile struct {
 	ActiveSlots      [10]bool
 	ProfileSummaries [10]ProfileSummary
 	UserData11       []byte
+
+	// BadChecksums lists the PC blocks whose stored MD5 did not match their data
+	// when the file was loaded: 0-9 character slots, 10 UserData10, 11 UserData11.
+	// The game rejects the whole save on any mismatch. SaveFile writes fresh
+	// checksums, which would hide such damage.
+	BadChecksums []int
 }
+
+// BadChecksums numbers of the blocks that belong to no single character.
+const (
+	UserData10Block = 10
+	UserData11Block = 11
+)
 
 // MinSaveFileSize is the minimum valid save file size: 10 slots × 0x280000 + UserData10 (0x60000).
 const MinSaveFileSize = 10*SlotSize + 0x60000
@@ -127,6 +139,10 @@ func LoadSave(path string) (*SaveFile, error) {
 	case PlatformPC:
 		save.Platform = PlatformPC
 		save.Encrypted = false
+		if err := checkPCNotTruncated(data); err != nil {
+			return nil, err
+		}
+		save.BadChecksums = badPCChecksums(data)
 		return loadPCSequential(NewReader(data), save)
 	case PlatformPS:
 		save.Platform = PlatformPS
@@ -134,6 +150,45 @@ func LoadSave(path string) (*SaveFile, error) {
 	default:
 		return nil, ErrUnsupportedContainer
 	}
+}
+
+// checkPCNotTruncated rejects a PC container that ends before an entry listed
+// in its own BND4 table, which would otherwise load with a cut-off regulation.
+func checkPCNotTruncated(data []byte) error {
+	const entriesOff, entrySize, maxEntries = 0x40, 0x20, 12
+	count := min(int(binary.LittleEndian.Uint32(data[0x0C:])), maxEntries)
+	for i := range count {
+		entry := data[entriesOff+i*entrySize:]
+		end := uint64(binary.LittleEndian.Uint32(entry[0x08:])) + uint64(binary.LittleEndian.Uint32(entry[0x10:]))
+		if end > uint64(len(data)) {
+			return fmt.Errorf("truncated save file: %d bytes, but its header describes %d — restore it from a backup", len(data), end)
+		}
+	}
+	return nil
+}
+
+// badPCChecksums compares each block with the MD5 stored in front of it.
+func badPCChecksums(data []byte) []int {
+	var bad []int
+	off := 0x300
+	for block := 0; block <= UserData11Block; block++ {
+		size := SlotSize
+		switch block {
+		case UserData10Block:
+			size = 0x60000
+		case UserData11Block:
+			size = max(len(data)-off-0x10, 0) // the rest of the file
+		}
+		if off+0x10+size > len(data) {
+			break // the loader reports the missing data
+		}
+		sum := ComputeMD5(data[off+0x10 : off+0x10+size])
+		if !bytes.Equal(sum[:], data[off:off+0x10]) {
+			bad = append(bad, block)
+		}
+		off += 0x10 + size
+	}
+	return bad
 }
 
 // UnsupportedContainerCode is a stable, machine-matchable discriminator prefixed
@@ -386,6 +441,23 @@ func (s *SaveFile) ValidateSteamIDConsistency() error {
 	return nil
 }
 
+// userData11For returns the regulation block as the target platform stores it:
+// PC puts an MD5 of the block in front, PS4 starts with the block itself.
+func userData11For(ud11 []byte, platform Platform) []byte {
+	block := ud11
+	if ud11RegulationOffset(ud11) == ud11MD5Size+ud11UnkSize {
+		block = ud11[ud11MD5Size:]
+	}
+	if len(block) < 2 || block[0] != 0x20 || block[1] != 0x47 {
+		return ud11 // not a regulation block: keep it as it is
+	}
+	if platform != PlatformPC {
+		return block
+	}
+	sum := ComputeMD5(block)
+	return append(sum[:], block...)
+}
+
 func (s *SaveFile) SaveFile(path string) error {
 	// Write-ahead validation: check all active slots before writing anything.
 	for i := 0; i < 10; i++ {
@@ -414,13 +486,15 @@ func (s *SaveFile) SaveFile(path string) error {
 
 	s.flushMetadata()
 
+	ud11 := userData11For(s.UserData11, s.Platform)
+
 	// Resolve the header for the target platform, handling cross-platform conversions.
 	header := s.Header
 	crossPlatform := false
 	if s.Platform == PlatformPC {
 		if len(header) < 4 || !bytes.HasPrefix(header, []byte("BND4")) {
 			// PS4→PC conversion: original header is 0x70 PS4 bytes, rebuild BND4.
-			header = buildPCBND4Header(len(s.UserData11))
+			header = buildPCBND4Header(len(ud11))
 			crossPlatform = true
 		}
 	} else {
@@ -463,14 +537,15 @@ func (s *SaveFile) SaveFile(path string) error {
 		checksum := ComputeMD5(udData)
 		w.WriteBytes(checksum[:])
 		w.WriteBytes(udData)
-		w.WriteBytes(s.UserData11)
+
+		w.WriteBytes(ud11)
 	} else {
 		w.WriteBytes(header)
 		for i := 0; i < 10; i++ {
 			w.WriteBytes(s.Slots[i].Write("PS4"))
 		}
 		w.WriteBytes(s.UserData10.Data)
-		w.WriteBytes(s.UserData11)
+		w.WriteBytes(ud11)
 	}
 
 	finalData := buf.Bytes()
@@ -498,5 +573,6 @@ func (s *SaveFile) SaveFile(path string) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("rename failed: %w (new data preserved in %s)", err, tmpPath)
 	}
+	s.BadChecksums = nil
 	return nil
 }

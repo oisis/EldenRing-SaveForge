@@ -49,20 +49,10 @@ Instead of decompressing and recompressing the full stream, replace only the spe
 
 ### Block layout
 
-FromSoftware encodes regulation.bin with FLUSH_BLOCK every 64 KB of plaintext:
-
-```
-Block 0: BND4 bytes [0x00000, 0x10000)   → 65536 bytes decompressed
-Block 1: BND4 bytes [0x10000, 0x20000)
-...
-Block N: last block (may be < 65536 bytes)
-```
-
-Block index for a given BND4 offset:
-
-```
-blockIdx = bnd4Offset / 65536
-```
+The game stores 64 KB of plaintext per block, and the last block is shorter. A
+save that Save Forge recompressed on PC has 128 KB blocks. The code therefore
+reads the block sizes from the stream: `walkZSTDBlocks` decodes the sequence
+headers of each block to learn how many bytes it produces.
 
 ### NetworkParam field range
 
@@ -73,13 +63,21 @@ firstBND4 = paramOffset + rowDataOffset + 0x1C
 lastBND4  = paramOffset + rowDataOffset + 0x24B
 ```
 
-If the row data straddles a 64 KB boundary, `firstBlockIdx != lastBlockIdx` and all blocks in `[firstBlockIdx, lastBlockIdx]` are replaced.
+If the row data straddles a block boundary, all blocks from the first to the last one touched are replaced.
 
-### Treeless_Literals guard
+### State the next block depends on
 
-If the block immediately after the last replaced block has `Literals_Section_Type = Treeless` (value `3` in the low 2 bits of the literals header byte), it reuses the Huffman tree from the preceding Compressed block. Since that block is being replaced with a Raw block (which has no Huffman tree), the successor block would fail to decompress.
+A compressed block can use what the previous one left behind: the repeat-offset
+history, the Huffman tree, or the symbol tables. A Raw block leaves none of them.
 
-Fix: also replace the Treeless successor with a Raw block carrying the corresponding slice of the (modified) BND4 data.
+- In regulation 1.17 the next block relies on the repeat offsets. Up to three
+  tiny compressed blocks, each a single 3-byte match, are placed among the Raw
+  blocks to restore them.
+- For a missing Huffman tree or symbol table, the replaced range grows by one
+  block at a time.
+
+After every attempt the whole stream is decoded and compared with the patched
+data. If no layout matches, the change is refused and the save stays as it was.
 
 ---
 
@@ -90,18 +88,15 @@ in `backend/core/regulation.go`
 
 Steps:
 1. Extract ZSTD stream from `regBlob[76 : 76+compSize]`.
-2. Compute `firstBlockIdx`, `lastBlockIdx` from BND4 offsets.
-3. Walk blocks with `walkZSTDBlocks` (stop at `lastBlockIdx+3` to cover Treeless check).
-4. Validate target blocks are type 2 (Compressed) or type 0 (Raw from a prior patch).
-5. Check `blocks[lastBlockIdx+1]` for Treeless_Literals flag; set `replaceAfterBlock` if true.
-6. Build new stream:
-   - Vanilla prefix: `stream[:firstBlock.streamStart]`
-   - Raw replacement blocks for `[firstBlockIdx, lastBlockIdx]` (and optionally `afterIdx`)
-   - Vanilla suffix: `stream[replaceStreamEnd:]`
+2. Locate the first and last block from the plaintext ranges.
+3. Walk all blocks with `walkZSTDBlocks`; check that they cover the data exactly.
+4. Try plain Raw blocks (enough for 1.16), then Raw blocks with restored repeat offsets.
+5. Decode the result and compare it with the patched data.
+6. On a mismatch, add the next block to the range and try again. The frame's last block is never replaced.
 7. Write new DCX: copy `regBlob[:76]`, update `compressedSize` at offset `[32:36]` (big-endian), append new stream.
 
 `walkZSTDBlocks(stream []byte, maxBlocks int) ([]zstdBlock, error)`  
-Parses the ZSTD frame header (FHD, window descriptor, DID, FCS fields) to find the first block, then walks block headers accumulating `{streamStart, streamEnd, btype, last}`.
+In `backend/core/zstd_blocks.go`. Returns each block with its position in the stream, the range of plaintext it produces and the repeat offsets it leaves. Literals are not decoded.
 
 `makeRawBlockHeader(dataSize int, last bool) []byte`  
 Returns the 3-byte ZSTD block header: `Block_Size << 3 | Last_Block_Bit`.

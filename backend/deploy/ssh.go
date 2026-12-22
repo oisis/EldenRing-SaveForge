@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"crypto/md5"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -100,50 +101,24 @@ func (m *SSHManager) UploadSave(targetName string, localPath string) error {
 	}
 	defer sftpClient.Close()
 
-	// Backup remote file if it exists (creates .bak + .json sidecar for Save Manager).
-	if _, statErr := sftpClient.Stat(t.SavePath); statErr == nil {
-		stamp := time.Now().Format("20060102_150405")
-		backupPath := fmt.Sprintf("%s.%s.bak", t.SavePath, stamp)
-		if existing, err := sftpClient.Open(t.SavePath); err == nil {
-			// -1 keeps "unknown" distinct from "empty": pkg/sftp reads a
-			// negative size as unknown and still uses full concurrency.
-			existingSize := int64(-1)
-			if info, statErr := existing.Stat(); statErr == nil {
-				existingSize = info.Size()
-			}
-			if dst, err := sftpClient.Create(backupPath); err == nil {
-				// Stream the remote save straight into the backup and hash it on
-				// the way through, so neither copy is buffered in memory.
-				digest := md5.New()
-				_, copyErr := copyStream(dst, io.TeeReader(existing, digest), existingSize)
-				closeErr := dst.Close()
-				if copyErr != nil || closeErr != nil {
-					// A half-written .bak would show up in ListBackups as a real
-					// backup, so drop exactly the file this block just created.
-					sftpClient.Remove(backupPath) //nolint:errcheck — best effort
-				} else {
-					meta := BackupMeta{
-						MD5: fmt.Sprintf("%x", digest.Sum(nil)), Tags: []string{},
-						Desc: "Auto-backup before deploy", CreatedAt: time.Now(),
-					}
-					if mf, err := sftpClient.Create(metaPath(backupPath)); err == nil {
-						mf.Write(marshalMeta(meta)) //nolint:errcheck
-						mf.Close()
-					}
-				}
-			}
-			existing.Close()
-		}
+	return uploadOverSFTP(sftpClient, t.SavePath, local, localSize)
+}
+
+// uploadOverSFTP backs up the remote save, then overwrites it. A failed backup
+// aborts before the save is touched.
+func uploadOverSFTP(sftpClient *sftp.Client, savePath string, local io.Reader, localSize int64) error {
+	if err := backupRemoteSave(sftpClient, savePath); err != nil {
+		return fmt.Errorf("[remote-backup] backup failed: %w", err)
 	}
 
 	// Ensure remote directory exists (use path.Dir for POSIX remote paths)
-	remoteDir := path.Dir(t.SavePath)
+	remoteDir := path.Dir(savePath)
 	sftpClient.MkdirAll(remoteDir)
 
 	// Upload
-	dst, err := sftpClient.Create(t.SavePath)
+	dst, err := sftpClient.Create(savePath)
 	if err != nil {
-		return fmt.Errorf("[remote-create] cannot create remote file %s: %w", t.SavePath, err)
+		return fmt.Errorf("[remote-create] cannot create remote file %s: %w", savePath, err)
 	}
 
 	n, err := copyStream(dst, local, localSize)
@@ -158,7 +133,7 @@ func (m *SSHManager) UploadSave(targetName string, localPath string) error {
 	}
 
 	// Verify size via SFTP stat
-	info, err := sftpClient.Stat(t.SavePath)
+	info, err := sftpClient.Stat(savePath)
 	if err != nil {
 		return fmt.Errorf("[remote-verify] cannot verify remote file: %w", err)
 	}
@@ -169,6 +144,55 @@ func (m *SSHManager) UploadSave(targetName string, localPath string) error {
 		return fmt.Errorf("[remote-verify] write mismatch: wrote %d, expected %d", n, localSize)
 	}
 
+	return nil
+}
+
+// backupRemoteSave copies an existing remote save to a timestamped .bak with a
+// .json sidecar for the Save Manager.
+func backupRemoteSave(c *sftp.Client, savePath string) error {
+	if _, err := c.Stat(savePath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+
+	existing, err := c.Open(savePath)
+	if err != nil {
+		return err
+	}
+	defer existing.Close()
+
+	// -1 keeps "unknown" distinct from "empty": pkg/sftp reads a
+	// negative size as unknown and still uses full concurrency.
+	existingSize := int64(-1)
+	if info, err := existing.Stat(); err == nil {
+		existingSize = info.Size()
+	}
+
+	backupPath := fmt.Sprintf("%s.%s.bak", savePath, time.Now().Format("20060102_150405"))
+	dst, err := c.Create(backupPath)
+	if err != nil {
+		return err
+	}
+	// Stream the remote save straight into the backup and hash it on
+	// the way through, so neither copy is buffered in memory.
+	digest := md5.New()
+	_, copyErr := copyStream(dst, io.TeeReader(existing, digest), existingSize)
+	if err := errors.Join(copyErr, dst.Close()); err != nil {
+		// A half-written .bak would show up in ListBackups as a real
+		// backup, so drop exactly the file this function just created.
+		c.Remove(backupPath) //nolint:errcheck — best effort
+		return err
+	}
+
+	meta := BackupMeta{
+		MD5: fmt.Sprintf("%x", digest.Sum(nil)), Tags: []string{},
+		Desc: "Auto-backup before deploy", CreatedAt: time.Now(),
+	}
+	if mf, err := c.Create(metaPath(backupPath)); err == nil {
+		mf.Write(marshalMeta(meta)) //nolint:errcheck
+		mf.Close()
+	}
 	return nil
 }
 
@@ -267,10 +291,39 @@ func (m *SSHManager) DeployAndLaunch(targetName string, localPath string) error 
 	return nil
 }
 
-// dial opens an SSH client to the target. Every failure is tagged with the
+// Timeouts are variables so tests can shorten them.
+var (
+	handshakeTimeout = 10 * time.Second
+	sftpIdleTimeout  = 60 * time.Second
+)
+
+// idleConn fails a transfer once the peer has been silent for timeout, so a
+// device that drops off the network cannot hang an operation forever.
+type idleConn struct {
+	net.Conn
+	timeout time.Duration
+}
+
+func (c idleConn) Read(p []byte) (int, error) {
+	c.SetDeadline(time.Now().Add(c.timeout)) //nolint:errcheck
+	return c.Conn.Read(p)
+}
+
+func (c idleConn) Write(p []byte) (int, error) {
+	c.SetDeadline(time.Now().Add(c.timeout)) //nolint:errcheck
+	return c.Conn.Write(p)
+}
+
+// dial opens an SSH client for file transfers, bounded by sftpIdleTimeout.
+func (m *SSHManager) dial(t Target) (*ssh.Client, error) {
+	return m.dialWithIdleTimeout(t, sftpIdleTimeout)
+}
+
+// dialWithIdleTimeout opens an SSH client to the target; idle 0 means no limit
+// after the handshake. Every failure is tagged with the
 // stage it happened in so the UI console can show where the connection broke,
 // not only that it broke. Stages map 1:1 to work this function actually does.
-func (m *SSHManager) dial(t Target) (*ssh.Client, error) {
+func (m *SSHManager) dialWithIdleTimeout(t Target, idle time.Duration) (*ssh.Client, error) {
 	keyPath := expandHome(t.KeyPath)
 	if keyPath == "" {
 		return nil, fmt.Errorf("[config] no SSH key configured for target %q", t.Name)
@@ -285,14 +338,19 @@ func (m *SSHManager) dial(t Target) (*ssh.Client, error) {
 		return nil, fmt.Errorf("[key-parse] cannot parse SSH key %s: %w", keyPath, err)
 	}
 
+	addr := net.JoinHostPort(t.Host, strconv.Itoa(t.Port))
+	hostKey, err := newHostKeyChecker(t, addr)
+	if err != nil {
+		return nil, err
+	}
 	config := &ssh.ClientConfig{
-		User:            t.User,
-		Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         10 * time.Second,
+		User:              t.User,
+		Auth:              []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		HostKeyCallback:   hostKey.check,
+		HostKeyAlgorithms: hostKey.algorithms(),
+		Timeout:           10 * time.Second,
 	}
 
-	addr := net.JoinHostPort(t.Host, strconv.Itoa(t.Port))
 	// ssh.Dial folds the TCP connect and the SSH handshake into a single error.
 	// Doing both steps here keeps the same semantics but lets "host unreachable"
 	// and "authentication rejected" report as different stages.
@@ -300,16 +358,34 @@ func (m *SSHManager) dial(t Target) (*ssh.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("[tcp-dial] cannot reach %s: %w", addr, err)
 	}
-	sshConn, chans, reqs, err := ssh.NewClientConn(conn, addr, config)
+	// config.Timeout covers only the TCP connect; bound the handshake as well.
+	watchdog := time.AfterFunc(handshakeTimeout, func() { conn.Close() }) //nolint:errcheck
+	defer watchdog.Stop()
+	transport := conn
+	if idle > 0 {
+		transport = idleConn{Conn: conn, timeout: idle}
+	}
+	sshConn, chans, reqs, err := ssh.NewClientConn(transport, addr, config)
 	if err != nil {
 		conn.Close() //nolint:errcheck
+		if hostKey.changed != nil {
+			return nil, hostKey.changed
+		}
 		return nil, fmt.Errorf("[ssh-handshake] SSH handshake/authentication to %s as %q failed: %w", addr, t.User, err)
 	}
-	return ssh.NewClient(sshConn, chans, reqs), nil
+	client := ssh.NewClient(sshConn, chans, reqs)
+	if hostKey.known == nil {
+		if err := m.store.rememberHostKey(t, addr, hostKey.presented); err != nil {
+			client.Close() //nolint:errcheck
+			return nil, err
+		}
+	}
+	return client, nil
 }
 
 func (m *SSHManager) execRemote(t Target, command string) (string, error) {
-	client, err := m.dial(t)
+	// No idle limit: a start command may stay silent for as long as the game runs.
+	client, err := m.dialWithIdleTimeout(t, 0)
 	if err != nil {
 		return "", err
 	}

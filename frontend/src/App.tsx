@@ -77,6 +77,7 @@ function App() {
     const [inventoryVersion, setInventoryVersion] = useState(0);
     const [saveLoadKey, setSaveLoadKey] = useState(0);
     const [equipmentRevision, setEquipmentRevision] = useState(0);
+    const [templateApplyRevision, setTemplateApplyRevision] = useState(0);
     const [theme, setTheme] = useState<Theme>(() => {
         return (localStorage.getItem('setting:theme') as Theme) || 'dark';
     });
@@ -151,6 +152,14 @@ function App() {
         if (!platform) { setUndoDepth(0); return; }
         GetUndoDepth(selectedChar).then(setUndoDepth).catch(() => setUndoDepth(0));
     }, [platform, selectedChar]);
+
+    // One revision bump for anything that rewrites save data behind the tabs' backs
+    // (load, undo, repair, template apply).
+    const bumpSaveRevisions = useCallback(() => {
+        setInventoryVersion(v => v + 1);
+        setEquipmentRevision(v => v + 1);
+        setSaveDataRevision(v => v + 1);
+    }, []);
 
     const handlePvPMutate = useCallback(() => {
         refreshUndoDepth();
@@ -236,7 +245,7 @@ function App() {
         GetCharacter(selectedChar).then(char => {
             setCharWarnings(char?.warnings || []);
         }).catch(() => setCharWarnings([]));
-    }, [selectedChar, platform]);
+    }, [selectedChar, platform, saveLoadKey]);
 
     // Capacity bar — fetched centrally so it can be rendered next to the
     // Inventory/Database toggle pills (header consolidation, spec/36).
@@ -244,6 +253,30 @@ function App() {
         if (!platform) { setCapacity(null); return; }
         GetSlotCapacity(selectedChar).then(setCapacity).catch(() => setCapacity(null));
     }, [selectedChar, platform, inventoryVersion]);
+
+    // The selected slot can be empty in a newly loaded save.
+    const selectActiveSlot = (states: main.SlotState[]) => {
+        setSelectedChar(prev => states[prev]?.active ? prev : Math.max(0, states.findIndex(s => s.active)));
+    };
+
+    // Non-blocking corruption scan: show the modal only if there is something to
+    // repair, or if the file was already damaged when it was opened.
+    const showPostLoadDiagnostics = useCallback(() => {
+        RunDiagnosticsAllLoaded()
+            .then(async diagReport => {
+                if (diagReport.canRepair || diagReport.badChecksum) {
+                    // The backend re-scans and durably records a safe summary before
+                    // exposing the action. A journal failure must never suppress the modal.
+                    try {
+                        await RecordDiagnosticPostLoadDiagnosticsModalShown();
+                    } catch {
+                        // Best-effort diagnostics only.
+                    }
+                    setPostLoadDiagReport(diagReport);
+                }
+            })
+            .catch(() => {});
+    }, []);
 
     // Shared post-load gate: runs the inventory integrity scan on every freshly
     // loaded main save (local file dialog or remote download). On a clean save
@@ -276,22 +309,9 @@ function App() {
             setPendingPlatform(null);
             setPlatform(plat);
             setSaveLoadKey(k => k + 1);
-            refreshSlots();
-            // Non-blocking corruption scan — show modal only if there is something to repair
-            RunDiagnosticsAllLoaded()
-                .then(async diagReport => {
-                    if (diagReport.canRepair) {
-                        // The backend re-scans and durably records a safe summary before
-                        // exposing the action. A journal failure must never suppress the modal.
-                        try {
-                            await RecordDiagnosticPostLoadDiagnosticsModalShown();
-                        } catch {
-                            // Best-effort diagnostics only.
-                        }
-                        setPostLoadDiagReport(diagReport);
-                    }
-                })
-                .catch(() => {});
+            bumpSaveRevisions();
+            refreshSlots().then(selectActiveSlot);
+            showPostLoadDiagnostics();
             return;
         }
         // Dirty: keep platform null so tabs/Save remain hidden; let the modal drive next step.
@@ -336,8 +356,10 @@ function App() {
                 }
                 setPendingPlatform(null);
                 setSaveLoadKey(k => k + 1);
-                refreshSlots();
+                bumpSaveRevisions();
+                refreshSlots().then(selectActiveSlot);
                 RecordDiagnosticIntegrityModalRepairOutcome('resolved').catch(() => {});
+                showPostLoadDiagnostics();
                 toast.success('Inventory acquisition indices repaired successfully. Save the file to write repaired changes.');
             } else {
                 setIntegrityReport(rescan);
@@ -429,6 +451,7 @@ function App() {
         setActiveSlots((states || []).map(s => s.active));
         setCharacterNames((states || []).map(s => s.name || 'Empty Slot'));
         refreshUndoDepth();
+        return states || [];
     };
 
     const toggleSlot = async (idx: number) => {
@@ -463,8 +486,8 @@ function App() {
     const handleRevert = async () => {
         try {
             await RevertSlot(selectedChar);
-            refreshUndoDepth();
-            setInventoryVersion(v => v + 1);
+            bumpSaveRevisions();
+            refreshSlots();
             toast.success('Reverted to previous state');
         } catch (err) {
             toast.error(String(err));
@@ -701,7 +724,7 @@ function App() {
                                     onAfterLoad={finalizeLoadedSaveWithIntegrityCheck}
                                     charIndex={selectedChar}
                                     onComplete={refreshSlots}
-                                    onMutate={() => { setInventoryVersion(v => v + 1); setSaveLoadKey(k => k + 1); refreshSlots(); refreshUndoDepth(); }}
+                                    onMutate={() => { bumpSaveRevisions(); setSaveLoadKey(k => k + 1); refreshSlots(); }}
                                     onResolveDuplicateGaItem={(slotIndex, handle) => openGaItemDuplicateRepair(slotIndex, handle)}
                                 />
                             </div>
@@ -755,7 +778,7 @@ function App() {
                                 })()}
                                 <div className={['inventory', 'advanced'].includes(activeTab) ? 'flex-1 flex flex-col min-h-0 overflow-hidden' : 'flex-1 overflow-y-auto custom-scrollbar'}>
                                 <div className={activeTab !== 'character' ? 'hidden' : undefined}>
-                                    <CharacterTab charIndex={selectedChar} onNameChange={refreshSlots} onMutate={() => { refreshUndoDepth(); setEquipmentRevision(value => value + 1); setInventoryVersion(v => v + 1); }} refreshKey={inventoryVersion} addSettings={charAddSettings[selectedChar] ?? DEFAULT_ADD_SETTINGS} onAddSettingsChange={(s) => setCharAddSettings(prev => ({...prev, [selectedChar]: s}))} infuseTypes={infuseTypes} />
+                                    <CharacterTab charIndex={selectedChar} saveLoadKey={saveLoadKey} onNameChange={refreshSlots} onMutate={() => { refreshUndoDepth(); setEquipmentRevision(value => value + 1); setInventoryVersion(v => v + 1); }} refreshKey={inventoryVersion} addSettings={charAddSettings[selectedChar] ?? DEFAULT_ADD_SETTINGS} onAddSettingsChange={(s) => setCharAddSettings(prev => ({...prev, [selectedChar]: s}))} infuseTypes={infuseTypes} />
                                 </div>
                                 {activeTab === 'inventory' && (
                                     <div className="flex-1 flex flex-col min-h-0">
@@ -807,7 +830,7 @@ function App() {
                                         </div>
 
                                         {invView === 'inventory' ? (
-                                            <InventoryTab charIndex={selectedChar} inventoryVersion={inventoryVersion} columnVisibility={columnVisibility} showFlaggedItems={showFlaggedItems} category={category} setCategory={setCategory} onMutate={() => { setInventoryVersion(v => v + 1); refreshUndoDepth(); }} showOnlyFavorites={showOnlyFavorites} onToggleFavorites={() => setShowOnlyFavorites(v => !v)} />
+                                            <InventoryTab charIndex={selectedChar} saveLoadKey={saveLoadKey} templateApplyRevision={templateApplyRevision} inventoryVersion={inventoryVersion} columnVisibility={columnVisibility} showFlaggedItems={showFlaggedItems} category={category} setCategory={setCategory} onMutate={() => { setInventoryVersion(v => v + 1); refreshUndoDepth(); }} showOnlyFavorites={showOnlyFavorites} onToggleFavorites={() => setShowOnlyFavorites(v => !v)} />
                                         ) : invView === 'database' ? (
                                             <DatabaseTab
                                                 columnVisibility={columnVisibility}
@@ -831,13 +854,14 @@ function App() {
                                             <SortOrderTab
                                                 charIndex={selectedChar}
                                                 inventoryVersion={inventoryVersion}
+                                                templateApplyRevision={templateApplyRevision}
                                                 onMutate={refreshUndoDepth}
                                             />
                                         )}
                                     </div>
                                 )}
                                 {activeTab === 'world' && <WorldTab charIdx={selectedChar} platform={platform} showFlaggedItems={showFlaggedItems} saveLoadKey={saveLoadKey} saveDataRevision={saveDataRevision} onMutate={() => { refreshUndoDepth(); setInventoryVersion(v => v + 1); }} addSettings={charAddSettings[selectedChar] ?? DEFAULT_ADD_SETTINGS} />}
-                                {activeTab === 'advanced' && <PvPTab charIdx={selectedChar} platform={platform} pvpOpts={pvpOpts} onPvpOptsChange={setPvpOpts} onMutate={handlePvPMutate} />}
+                                {activeTab === 'advanced' && <PvPTab key={saveLoadKey} charIdx={selectedChar} platform={platform} pvpOpts={pvpOpts} onPvpOptsChange={setPvpOpts} onMutate={handlePvPMutate} />}
                                 </div>
                             </div>
                         )}
@@ -947,7 +971,7 @@ function App() {
                 charIndex={gaItemDuplicateCtx.charIndex}
                 characterName={charNames[gaItemDuplicateCtx.charIndex]}
                 handle={gaItemDuplicateCtx.handle}
-                onRefresh={() => { setInventoryVersion(v => v + 1); setSaveLoadKey(k => k + 1); refreshSlots(); refreshUndoDepth(); }}
+                onRefresh={() => { bumpSaveRevisions(); setSaveLoadKey(k => k + 1); refreshSlots(); }}
                 onClose={() => setGaItemDuplicateCtx(null)}
             />
         )}
@@ -1017,10 +1041,10 @@ function App() {
                 charIndex={selectedChar}
                 saveLoaded={!!platform}
                 onCharacterTemplateApplied={() => {
-                    setInventoryVersion(v => v + 1);
+                    setTemplateApplyRevision(v => v + 1);
+                    bumpSaveRevisions();
                     setSaveLoadKey(k => k + 1);
                     refreshSlots();
-                    refreshUndoDepth();
                 }}
             />
         )}
@@ -1028,6 +1052,7 @@ function App() {
             <DiagnosticsModal
                 initialReport={postLoadDiagReport}
                 onClose={() => setPostLoadDiagReport(null)}
+                onRepaired={() => { bumpSaveRevisions(); refreshSlots(); }}
             />
         )}
         {inventoryIssuesModal && (

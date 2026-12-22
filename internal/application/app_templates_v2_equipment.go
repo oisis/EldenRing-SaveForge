@@ -380,6 +380,9 @@ func resolveEquipmentWritesFromItems(items []editor.EditableItem, ammo []ammoCan
 
 	var writes []core.EquipmentWrite
 	var warnings []templates.ImportPreviewIssue
+	// One physical weapon can fill only one hand slot. Talismans keep the core
+	// writer's own duplicate rule.
+	usedWeapons := map[uint32]bool{}
 
 	for _, slotKey := range templates.EquipmentSlotOrder {
 		if !sel.Selected(slotKey) {
@@ -435,12 +438,15 @@ func resolveEquipmentWritesFromItems(items []editor.EditableItem, ammo []ammoCan
 		if equipmentSlotEquipClass(slotKey) == classAmmo {
 			handle, ambiguous, found = lookupAmmoHandle(ammo, ref.BaseItemID)
 		} else {
-			handle, ambiguous, found = lookupEquipmentHandle(items, ref)
+			handle, ambiguous, found = lookupEquipmentHandle(items, ref, usedWeapons)
 		}
 		if !found {
 			message := fmt.Sprintf("equipment.%s: baseItemID 0x%08X is not in inventory; slot skipped", slotKey, ref.BaseItemID)
 			if equipmentSlotEquipClass(slotKey) != classAmmo {
 				message = equipmentItemNotFoundMessage(slotKey, ref, items)
+				if _, _, owned := lookupEquipmentHandle(items, ref, nil); owned {
+					message = fmt.Sprintf("equipment.%s: every matching copy of baseItemID 0x%08X already fills another slot; slot skipped", slotKey, ref.BaseItemID)
+				}
 			}
 			warnings = append(warnings, templates.ImportPreviewIssue{
 				Severity:   "warning",
@@ -460,6 +466,9 @@ func resolveEquipmentWritesFromItems(items []editor.EditableItem, ammo []ammoCan
 				BaseItemID: ref.BaseItemID,
 			})
 		}
+		if equipmentSlotEquipClass(slotKey) == classHandArmament {
+			usedWeapons[handle] = true
+		}
 		writes = append(writes, core.EquipmentWrite{Slot: kind, Handle: handle})
 	}
 	return writes, warnings, nil
@@ -467,14 +476,15 @@ func resolveEquipmentWritesFromItems(items []editor.EditableItem, ammo []ammoCan
 
 // lookupEquipmentHandle returns (handle, ambiguous, found) for the
 // first EditableItem in items that matches the ref's BaseItemID and any
-// supplied optional disambiguators (Upgrade, InfusionName, AoWItemID).
+// supplied optional disambiguators (Upgrade, InfusionName, AoWItemID),
+// skipping handles in used.
 // ambiguous is true when more than one item satisfied the match.
-func lookupEquipmentHandle(items []editor.EditableItem, ref *templates.EquipmentItemRef) (uint32, bool, bool) {
+func lookupEquipmentHandle(items []editor.EditableItem, ref *templates.EquipmentItemRef, used map[uint32]bool) (uint32, bool, bool) {
 	matches := 0
 	var winner uint32
 	for i := range items {
 		it := &items[i]
-		if it.BaseItemID != ref.BaseItemID {
+		if it.BaseItemID != ref.BaseItemID || used[it.OriginalHandle] {
 			continue
 		}
 		if ref.Upgrade != nil && it.CurrentUpgrade != *ref.Upgrade {

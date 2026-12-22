@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"slices"
@@ -108,6 +109,11 @@ type ItemViewModel struct {
 	EquippedByWeapon      uint32   `json:"equippedByWeaponHandle"`
 	EquippedByWeaponName  string   `json:"equippedByWeaponName"`
 	AoWHandleShared       bool     `json:"aowHandleShared"`
+	// Container ("inventory_common", "inventory_key" or "storage_common") and
+	// Row, the physical record row inside it, identify one record among several
+	// sharing a handle. "" and -1 when the item has no record of its own.
+	Container string `json:"container"`
+	Row       int    `json:"row"`
 }
 
 // AoWAvailabilityEntry aggregates per-itemID availability for a single Ash of War.
@@ -189,6 +195,27 @@ func NormalizeItemQuantityForMode(item ItemViewModel, isStorage, useTechnicalCap
 	return qty
 }
 
+// PlannedItemQuantity returns the quantity the writer leaves in a record that
+// currently holds currentRaw. A quantity the user did not change stays as it is
+// (spec/34: load/save never clamps existing values); only an edit is clamped.
+func PlannedItemQuantity(item ItemViewModel, currentRaw uint32, isStorage, useTechnicalCaps bool) uint32 {
+	if item.Quantity == currentRaw&0x7FFFFFFF || (item.Quantity == 1 && isSingleInstanceItem(item)) {
+		return currentRaw
+	}
+	return NormalizeItemQuantityForMode(item, isStorage, useTechnicalCaps)
+}
+
+// isSingleInstanceItem reports records the view always shows as quantity 1,
+// whatever they store. Arrows and bolts have weapon handles but do stack.
+func isSingleInstanceItem(item ItemViewModel) bool {
+	switch db.GetItemCategoryFromHandle(item.Handle) {
+	case "Weapon", "Armor", "Talisman", "Ash of War":
+		itemData, _ := db.GetItemDataFuzzy(item.ID)
+		return itemData.Category != "arrows_and_bolts"
+	}
+	return false
+}
+
 func MapParsedSlotToVM(slot *core.SaveSlot) (*CharacterViewModel, error) {
 	data := slot.Player
 	vm := &CharacterViewModel{
@@ -255,10 +282,10 @@ func MapParsedSlotToVM(slot *core.SaveSlot) (*CharacterViewModel, error) {
 	}
 
 	// Map Inventory
-	vm.Inventory = mapItems(slot.Inventory, slot.GaMap, gaItemsByHandle, aowCopiesByHandle)
+	vm.Inventory = mapItems(slot.Inventory, "inventory_common", nil, slot.GaMap, gaItemsByHandle, aowCopiesByHandle)
 
 	// Map Storage
-	vm.Storage = mapItems(slot.Storage, slot.GaMap, gaItemsByHandle, aowCopiesByHandle)
+	vm.Storage = mapItems(slot.Storage, "storage_common", core.StorageRecordRows(slot), slot.GaMap, gaItemsByHandle, aowCopiesByHandle)
 
 	// An attached Ash of War can exist only as a GaItem referenced by its weapon,
 	// without a standalone InventoryItem record. Keep those copies in a distinct
@@ -357,17 +384,20 @@ func equippedAoWView(copy core.AoWCopyRaw, weaponName string) (ItemViewModel, bo
 		ReadOnly:              true,
 		AoWCompatBitmask:      itemData.AoWCompatBitmask,
 		IsEquippedAoW:         true,
+		Row:                   -1,
 		EquippedByWeapon:      copy.UsedByWeaponHandle,
 		EquippedByWeaponName:  weaponName,
 		AoWHandleShared:       copy.HasSharedHandleConflict,
 	}, true
 }
 
-func mapItems(data core.EquipInventoryData, gaMap map[uint32]uint32, gaItemsByHandle map[uint32]core.GaItemFull, aowCopiesByHandle map[uint32]core.AoWCopyRaw) []ItemViewModel {
+// commonRows maps CommonItems entries to physical rows; nil means entry index
+// is the row (Inventory). KeyItems are always indexed by row.
+func mapItems(data core.EquipInventoryData, commonContainer string, commonRows []int, gaMap map[uint32]uint32, gaItemsByHandle map[uint32]core.GaItemFull, aowCopiesByHandle map[uint32]core.AoWCopyRaw) []ItemViewModel {
 	items := []ItemViewModel{}
 	seenPhysick := false
 
-	processItem := func(item core.InventoryItem) {
+	processItem := func(item core.InventoryItem, container string, row int) {
 		if item.GaItemHandle == 0 || item.GaItemHandle == 0xFFFFFFFF {
 			return
 		}
@@ -493,18 +523,24 @@ func mapItems(data core.EquipInventoryData, gaMap map[uint32]uint32, gaItemsByHa
 				IsEquippedAoW:         isEquippedAoW,
 				EquippedByWeapon:      aowCopy.UsedByWeaponHandle,
 				AoWHandleShared:       aowCopy.HasSharedHandleConflict,
+				Container:             container,
+				Row:                   row,
 			})
 		}
 	}
 
 	// Common Items
-	for _, item := range data.CommonItems {
-		processItem(item)
+	for i, item := range data.CommonItems {
+		row := i
+		if commonRows != nil {
+			row = commonRows[i]
+		}
+		processItem(item, commonContainer, row)
 	}
 
 	// Key Items
-	for _, item := range data.KeyItems {
-		processItem(item)
+	for i, item := range data.KeyItems {
+		processItem(item, "inventory_key", i)
 	}
 
 	return items
@@ -564,6 +600,7 @@ func ApplyVMToParsedSlot(vm *CharacterViewModel, slot *core.SaveSlot) error {
 }
 
 // updateItemsAndSync writes quantity changes from VM items back to slot.Data.
+// Records whose quantity the user did not change are not touched.
 // It operates on a snapshot of slot.Data: if any write fails, the original is preserved (rollback).
 // Uses SlotAccessor for bounds-checked writes instead of raw binary.LittleEndian.
 func updateItemsAndSync(vmItems []ItemViewModel, data *core.EquipInventoryData, slot *core.SaveSlot, isStorage, useTechnicalCaps bool) error {
@@ -581,17 +618,27 @@ func updateItemsAndSync(vmItems []ItemViewModel, data *core.EquipInventoryData, 
 
 	// Phase 1: pre-validate all write offsets before modifying anything.
 	sa := core.NewSlotAccessor(slot.Data)
+	commonOffs := make(map[int]int, len(data.CommonItems)) // entry index → quantity offset
 	for i := range data.CommonItems {
 		handle := data.CommonItems[i].GaItemHandle
 		if handle == 0 || handle == 0xFFFFFFFF {
 			continue
 		}
-		if _, ok := vmMap[handle]; ok {
-			off := commonStart + i*12 + 4
-			if err := sa.CheckBounds(off, 4, "common item qty"); err != nil {
+		vmItem, ok := vmMap[handle]
+		if !ok || PlannedItemQuantity(vmItem, data.CommonItems[i].Quantity, isStorage, useTechnicalCaps) == data.CommonItems[i].Quantity {
+			continue
+		}
+		off := commonStart + i*12 + 4
+		if isStorage {
+			var err error
+			if off, err = storageQuantityOffset(slot, commonStart, i, handle); err != nil {
 				return err
 			}
 		}
+		if err := sa.CheckBounds(off, 4, "common item qty"); err != nil {
+			return err
+		}
+		commonOffs[i] = off
 	}
 	if !isStorage {
 		// key_count header sits between the common and key sections (structures.go
@@ -616,19 +663,25 @@ func updateItemsAndSync(vmItems []ItemViewModel, data *core.EquipInventoryData, 
 	snapshot := make([]byte, len(slot.Data))
 	copy(snapshot, slot.Data)
 	ssa := core.NewSlotAccessor(snapshot)
+	type grownStack struct {
+		item *core.InventoryItem
+		off  int
+	}
+	var grown []grownStack // the game re-indexes a stack whose quantity rises
 
 	for i := range data.CommonItems {
-		handle := data.CommonItems[i].GaItemHandle
-		if handle == 0 || handle == 0xFFFFFFFF {
+		off, ok := commonOffs[i]
+		if !ok {
 			continue
 		}
-		if vmItem, ok := vmMap[handle]; ok {
-			qty := NormalizeItemQuantityForMode(vmItem, isStorage, useTechnicalCaps)
-			data.CommonItems[i].Quantity = qty
-			off := commonStart + i*12 + 4
-			if err := ssa.WriteU32(off, qty); err != nil {
-				return fmt.Errorf("common item %d write failed: %w", i, err)
-			}
+		vmItem := vmMap[data.CommonItems[i].GaItemHandle]
+		qty := PlannedItemQuantity(vmItem, data.CommonItems[i].Quantity, isStorage, useTechnicalCaps)
+		if qty > data.CommonItems[i].Quantity {
+			grown = append(grown, grownStack{&data.CommonItems[i], off - 4})
+		}
+		data.CommonItems[i].Quantity = qty
+		if err := ssa.WriteU32(off, qty); err != nil {
+			return fmt.Errorf("common item %d write failed: %w", i, err)
 		}
 	}
 
@@ -642,9 +695,15 @@ func updateItemsAndSync(vmItems []ItemViewModel, data *core.EquipInventoryData, 
 			if vmItem, ok := vmMap[handle]; ok {
 				// Key Items live only in Inventory, so they always clamp to the
 				// Inventory limit.
-				qty := NormalizeItemQuantityForMode(vmItem, false, useTechnicalCaps)
-				data.KeyItems[i].Quantity = qty
+				qty := PlannedItemQuantity(vmItem, data.KeyItems[i].Quantity, false, useTechnicalCaps)
+				if qty == data.KeyItems[i].Quantity {
+					continue
+				}
 				off := keyStart + i*12 + 4
+				if qty > data.KeyItems[i].Quantity {
+					grown = append(grown, grownStack{&data.KeyItems[i], off - 4})
+				}
+				data.KeyItems[i].Quantity = qty
 				if err := ssa.WriteU32(off, qty); err != nil {
 					return fmt.Errorf("key item %d write failed: %w", i, err)
 				}
@@ -654,7 +713,27 @@ func updateItemsAndSync(vmItems []ItemViewModel, data *core.EquipInventoryData, 
 
 	// Phase 3: all writes succeeded — commit snapshot to slot.Data.
 	copy(slot.Data, snapshot)
+	for _, g := range grown {
+		if err := core.RefreshGrownStack(slot, isStorage, g.item, g.off); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// storageQuantityOffset locates the quantity field of a storage record.
+// Storage.CommonItems is compacted, so entry i is not physical row i. A record
+// absent from slot.Data is accepted only when row i is empty.
+func storageQuantityOffset(slot *core.SaveSlot, commonStart, i int, handle uint32) (int, error) {
+	off, err := core.StorageRecordOffset(slot, handle)
+	if err == nil {
+		return off + 4, nil
+	}
+	row := commonStart + i*core.InvRecordLen
+	if row+core.InvRecordLen <= len(slot.Data) && binary.LittleEndian.Uint32(slot.Data[row:]) == core.GaHandleEmpty {
+		return row + 4, nil
+	}
+	return 0, err
 }
 
 func MapSlotToVM(slotData []byte) (*CharacterViewModel, error) {

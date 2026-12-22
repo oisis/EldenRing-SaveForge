@@ -174,6 +174,12 @@ func PatchShopLineup(ud11 []byte, edits []ShopRowEdit) ([]byte, error) {
 	seen := make(map[int32]bool, len(edits))
 	equipTables := make(map[byte]*paramTable)
 	staged := make([]stagedSellValue, 0, len(edits))
+	// Several rows may sell one item, which has a single sellValue to lower.
+	type equipRef struct {
+		equipType byte
+		equipID   int32
+	}
+	stagedIndex := make(map[equipRef]int, len(edits))
 
 	for _, e := range edits {
 		if seen[e.RowID] {
@@ -227,6 +233,12 @@ func PatchShopLineup(ud11 []byte, edits []ShopRowEdit) ([]byte, error) {
 		// sell value. Stage the matching reduction so the swap stays visible.
 		sellValue := int32(binary.LittleEndian.Uint32(eqRow[def.sellValueOffset:]))
 		if sellValue > 0 && sellValue > e.Value {
+			ref := equipRef{equipType, equipID}
+			if i, ok := stagedIndex[ref]; ok {
+				staged[i].value = min(staged[i].value, e.Value)
+				continue
+			}
+			stagedIndex[ref] = len(staged)
 			staged = append(staged, stagedSellValue{
 				tbl:    eq,
 				rowID:  equipID,
@@ -310,7 +322,7 @@ func PatchShopLineup(ud11 []byte, edits []ShopRowEdit) ([]byte, error) {
 	copy(result[regStart:], reencrypted)
 
 	// PC saves carry a 16-byte MD5 prefix over the rest of UserData11; the game
-	// rejects the regulation when it does not match.
+	// rejects the whole save when it does not match.
 	h := md5.Sum(result[ud11MD5Size:])
 	copy(result[:ud11MD5Size], h[:])
 

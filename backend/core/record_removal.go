@@ -5,6 +5,101 @@ import (
 	"fmt"
 )
 
+// InventoryRecordRef identifies one physical record. Container is one of
+// "inventory_common", "inventory_key", "storage_common"; Row is the physical
+// row inside that block.
+type InventoryRecordRef struct {
+	Container string `json:"container"`
+	Row       int    `json:"row"`
+	Handle    uint32 `json:"handle"`
+}
+
+// RemoveRecordsFromSlot atomically removes exactly the referenced records; other
+// records sharing a handle stay. A GaItem is dropped only when nothing
+// references its handle any more.
+func RemoveRecordsFromSlot(slot *SaveSlot, refs []InventoryRecordRef) error {
+	if slot == nil {
+		return fmt.Errorf("RemoveRecordsFromSlot: nil slot")
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	snapshot := SnapshotSlot(slot)
+	rollback := func(err error) error {
+		RestoreSlot(slot, snapshot)
+		return fmt.Errorf("RemoveRecordsFromSlot: %w", err)
+	}
+
+	for _, ref := range refs {
+		if removalDeletesPhysicalGaItem(slot, ref.Handle, true, true) {
+			restoreNativeGaItemOrder(slot)
+			if _, err := analyzeNativeGaItemLayout(slot); err != nil {
+				return rollback(fmt.Errorf("preflight: %w", err))
+			}
+			break
+		}
+	}
+
+	links := LiveEquipmentLinks(slot)
+	for _, ref := range refs {
+		if err := clearReferencedRecord(slot, ref); err != nil {
+			return rollback(err)
+		}
+	}
+	ReconcileInventoryHeader(slot)
+	ReconcileStorageHeader(slot)
+	rescanStorageList(slot)
+
+	gaModified := false
+	for _, ref := range refs {
+		gaModified = dropUnreferencedGaItem(slot, ref.Handle) || gaModified
+	}
+	if gaModified {
+		if err := rebuildAfterGaItemRemoval(slot); err != nil {
+			return rollback(err)
+		}
+	}
+	if err := links.ClearBroken(slot); err != nil {
+		return rollback(err)
+	}
+	return nil
+}
+
+func clearReferencedRecord(slot *SaveSlot, ref InventoryRecordRef) error {
+	invStart := slot.MagicOffset + InvStartFromMagic
+	var start, count int
+	var list []InventoryItem
+	switch ref.Container {
+	case repairScopeInventoryCommon:
+		start, count, list = invStart, CommonItemCount, slot.Inventory.CommonItems
+	case repairScopeInventoryKey:
+		start, count, list = invStart+CommonItemCount*InvRecordLen+InvKeyCountHeader, KeyItemCount, slot.Inventory.KeyItems
+	case repairScopeStorageCommon:
+		if slot.StorageBoxOffset <= 0 {
+			return fmt.Errorf("slot has no storage box")
+		}
+		start, count = slot.StorageBoxOffset+StorageHeaderSkip, StorageCommonCount
+	default:
+		return fmt.Errorf("unsupported container %q", ref.Container)
+	}
+	off := start + ref.Row*InvRecordLen
+	if ref.Row < 0 || ref.Row >= count || off+InvRecordLen > len(slot.Data) {
+		return fmt.Errorf("%s row %d out of range", ref.Container, ref.Row)
+	}
+	if ref.Handle == GaHandleEmpty || ref.Handle == GaHandleInvalid ||
+		binary.LittleEndian.Uint32(slot.Data[off:]) != ref.Handle {
+		return fmt.Errorf("%s row %d no longer holds handle 0x%08X", ref.Container, ref.Row, ref.Handle)
+	}
+	clear(slot.Data[off : off+InvRecordLen])
+	if ref.Container != repairScopeInventoryKey {
+		releaseNextEquipRow(slot, ref.Container == repairScopeStorageCommon, ref.Row)
+	}
+	if ref.Row < len(list) {
+		list[ref.Row] = InventoryItem{}
+	}
+	return nil
+}
+
 // RemoveInventoryRecordAt deletes exactly ONE inventory or storage record,
 // identified structurally by scope + row (matching the RepairIssue IssueKey)
 // plus a fingerprint stale-check.
@@ -30,10 +125,17 @@ func RemoveInventoryRecordAt(slot *SaveSlot, scope string, row int, fingerprint 
 	switch scope {
 	case repairScopeInventoryCommon:
 		commonStart := slot.MagicOffset + InvStartFromMagic
+		snapshot := SnapshotSlot(slot)
+		links := LiveEquipmentLinks(slot)
 		if err := removeInventoryRow(slot, slot.Inventory.CommonItems, commonStart, row, fingerprint); err != nil {
 			return err
 		}
+		releaseNextEquipRow(slot, false, row)
 		ReconcileInventoryHeader(slot)
+		if err := links.ClearBroken(slot); err != nil {
+			RestoreSlot(slot, snapshot)
+			return err
+		}
 		return nil
 	case repairScopeInventoryKey:
 		keyStart := slot.MagicOffset + InvStartFromMagic + CommonItemCount*InvRecordLen + InvKeyCountHeader
@@ -47,8 +149,7 @@ func RemoveInventoryRecordAt(slot *SaveSlot, scope string, row int, fingerprint 
 
 // removeInventoryRow clears one record in a fully pre-allocated inventory block
 // (held CommonItems / KeyItems), where the in-memory slice index equals the
-// physical binary slot. The index field is preserved (matches RemoveItemFromSlot
-// convention of writing the slot position back).
+// physical binary slot. The game leaves an emptied row all zero.
 func removeInventoryRow(slot *SaveSlot, list []InventoryItem, blockStart, row int, fingerprint string) error {
 	if row < 0 || row >= len(list) {
 		return fmt.Errorf("RemoveInventoryRecordAt: row %d out of range [0,%d)", row, len(list))
@@ -65,10 +166,8 @@ func removeInventoryRow(slot *SaveSlot, list []InventoryItem, blockStart, row in
 	if err := sa.CheckBounds(off, InvRecordLen, "RemoveInventoryRecordAt/inventory"); err != nil {
 		return err
 	}
-	binary.LittleEndian.PutUint32(slot.Data[off:], 0)
-	binary.LittleEndian.PutUint32(slot.Data[off+4:], 0)
-	binary.LittleEndian.PutUint32(slot.Data[off+8:], uint32(row))
-	list[row] = InventoryItem{GaItemHandle: 0, Quantity: 0, Index: uint32(row)}
+	clear(slot.Data[off : off+InvRecordLen])
+	list[row] = InventoryItem{}
 	return nil
 }
 
@@ -121,6 +220,7 @@ func removeStorageRow(slot *SaveSlot, row int, fingerprint string) error {
 	binary.LittleEndian.PutUint32(slot.Data[physical:], 0)
 	binary.LittleEndian.PutUint32(slot.Data[physical+4:], 0)
 	binary.LittleEndian.PutUint32(slot.Data[physical+8:], 0)
+	releaseNextEquipRow(slot, true, (physical-storageStart)/InvRecordLen)
 	// Storage list is compacted — drop the row rather than leaving an empty entry.
 	slot.Storage.CommonItems = append(list[:row], list[row+1:]...)
 	reconcileStorageHeader(slot)

@@ -119,18 +119,15 @@ func NewSessionID() string {
 	return "ses-" + hex.EncodeToString(buf[:])
 }
 
-// ComputeBaseRevision derives a content marker from a few stable slot
-// fields. It exists so the frontend / save path can detect if the
-// underlying slot has changed between Start and a future Save (e.g. the
-// user reloaded the save file). It is not a security hash.
+// ComputeBaseRevision fingerprints the slot state a workspace save rewrites:
+// the Inventory, Key Items and Storage records and the GaItem table. A save is
+// refused when it no longer matches, so a session never overwrites changes made
+// elsewhere. Stats, event flags and equipment edits do not change it. It is not
+// a security hash.
 func ComputeBaseRevision(slot *core.SaveSlot) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "v=%d ga=%d magic=%d", slot.Version, len(slot.GaItems), slot.MagicOffset)
-	if len(slot.Data) >= 1024 {
-		h.Write(slot.Data[:1024])
-	} else {
-		h.Write(slot.Data)
-	}
+	fmt.Fprint(h, slot.Version, slot.Inventory.CommonItems, slot.Inventory.KeyItems,
+		slot.Storage.CommonItems, slot.GaItems)
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 

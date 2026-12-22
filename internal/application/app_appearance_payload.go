@@ -99,4 +99,6 @@ func applyResolvedAppearance(slot *core.SaveSlot, fd int, r resolvedAppearance) 
 
 	slot.Player.Gender = r.BodyType
 	slot.Player.VoiceType = r.VoiceType
+	// A later slot rebuild re-reads Player from slot.Data.
+	slot.SyncPlayerToData()
 }

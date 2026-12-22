@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -79,10 +80,56 @@ func (m *LocalManager) SetActiveBackup(targetName, backupName string) error {
 	savePath := expandHome(t.SavePath)
 	dir := filepath.Dir(savePath)
 	bakPath := filepath.Join(dir, backupName)
-	if err := copyFile(bakPath, savePath); err != nil {
+	// Read the chosen backup before creating a new one, which could reuse its name.
+	data, err := os.ReadFile(bakPath)
+	if err != nil {
+		return fmt.Errorf("cannot read backup: %w", err)
+	}
+	if err := preserveLocalSave(savePath, "Auto-saved before set active"); err != nil {
+		return err
+	}
+	if err := os.WriteFile(savePath, data, 0644); err != nil {
 		return err
 	}
 	os.WriteFile(localActiveMarkerPath(dir), []byte(backupName), 0644) //nolint:errcheck
+	return nil
+}
+
+// preserveLocalSave backs up the save unless a .bak with the same md5 already
+// exists. A missing save needs no backup.
+func preserveLocalSave(savePath, desc string) error {
+	data, err := os.ReadFile(savePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("cannot read active save: %w", err)
+	}
+	activeMD5 := computeMD5(data)
+	dir := filepath.Dir(savePath)
+
+	// Check whether any .bak already covers this md5.
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".bak") {
+			continue
+		}
+		metaData, err := os.ReadFile(metaPath(filepath.Join(dir, entry.Name())))
+		if err == nil && readMeta(metaData).MD5 == activeMD5 {
+			return nil
+		}
+	}
+
+	stamp := time.Now().Format("20060102_150405")
+	newBak := filepath.Join(dir, fmt.Sprintf("ER0000.sl2.%s.bak", stamp))
+	if err := copyFile(savePath, newBak); err != nil {
+		return fmt.Errorf("cannot save active to backup: %w", err)
+	}
+	meta := BackupMeta{
+		MD5: activeMD5, Tags: []string{},
+		Desc: desc, CreatedAt: time.Now(),
+	}
+	os.WriteFile(metaPath(newBak), marshalMeta(meta), 0644) //nolint:errcheck
 	return nil
 }
 
@@ -99,39 +146,11 @@ func (m *LocalManager) UnsetActiveBackup(targetName string) error {
 		return nil // nothing to unset
 	}
 
-	data, err := os.ReadFile(savePath)
-	if err != nil {
-		return fmt.Errorf("cannot read active save: %w", err)
+	if err := preserveLocalSave(savePath, "Auto-saved before unset"); err != nil {
+		return err
 	}
-	activeMD5 := computeMD5(data)
+
 	dir := filepath.Dir(savePath)
-
-	entries, _ := os.ReadDir(dir)
-	hasMatchingBak := false
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".bak") {
-			continue
-		}
-		metaData, err := os.ReadFile(metaPath(filepath.Join(dir, entry.Name())))
-		if err == nil && readMeta(metaData).MD5 == activeMD5 {
-			hasMatchingBak = true
-			break
-		}
-	}
-
-	if !hasMatchingBak {
-		stamp := time.Now().Format("20060102_150405")
-		newBak := filepath.Join(dir, fmt.Sprintf("ER0000.sl2.%s.bak", stamp))
-		if err := copyFile(savePath, newBak); err != nil {
-			return fmt.Errorf("cannot save active to backup: %w", err)
-		}
-		meta := BackupMeta{
-			MD5: activeMD5, Tags: []string{},
-			Desc: "Auto-saved before unset", CreatedAt: time.Now(),
-		}
-		os.WriteFile(metaPath(newBak), marshalMeta(meta), 0644) //nolint:errcheck
-	}
-
 	os.Remove(localActiveMarkerPath(dir)) //nolint:errcheck
 	return os.Remove(savePath)
 }

@@ -498,6 +498,10 @@ export function RemoveInventoryWorkspaceItem(arg1, arg2) {
   return window['go']['main']['App']['RemoveInventoryWorkspaceItem'](arg1, arg2);
 }
 
+export function RemoveItemRecordsFromCharacter(arg1, arg2) {
+  return window['go']['main']['App']['RemoveItemRecordsFromCharacter'](arg1, arg2);
+}
+
 export function RemoveItemsFromCharacter(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RemoveItemsFromCharacter'](arg1, arg2, arg3, arg4);
 }

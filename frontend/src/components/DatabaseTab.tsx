@@ -53,11 +53,18 @@ interface DatabaseTabProps {
     onToggleFavorites?: () => void;
 }
 
-// Determine if ALL selected items are non-stackable (max qty == 1)
+// Determine if ALL selected items are stored as one record per copy. The quantity
+// cap does not tell that; recordMode does (caps only cover entries without it).
 function allNonStackable(items: db.ItemEntry[], clearCount: number, chaos: boolean): boolean {
-    return items.every(i =>
-        effectiveCap(i, 'inv', clearCount, chaos) <= 1 &&
-        effectiveCap(i, 'storage', clearCount, chaos) <= 1);
+    return items.every(i => i.recordMode
+        ? i.recordMode === 'separate_instances'
+        : effectiveCap(i, 'inv', clearCount, chaos) <= 1 && effectiveCap(i, 'storage', clearCount, chaos) <= 1);
+}
+
+function isQuantityStack(item: vm.ItemViewModel): boolean {
+    return item.recordMode
+        ? item.recordMode === 'quantity_stack'
+        : item.category === 'Item' || item.maxInventory > 1 || item.maxStorage > 1;
 }
 
 // Normal Mode uses conservative authored caps (including NG+ scaling). Chaos
@@ -195,15 +202,13 @@ export function DatabaseTab({columnVisibility, platform, charIndex, inventoryVer
             m.set(baseId, cur);
         };
         charInventory.forEach(it => {
-            // Goods are always quantity stacks, even when Safe mode intentionally
-            // exposes a conservative 1/0 cap. Using the authored cap here would
-            // turn a legitimate Expanded Limits stack (e.g. 99 Remembrances)
-            // into a displayed count of 1.
-            const qty = it.category === 'Item' || it.maxInventory > 1 || it.maxStorage > 1 ? it.quantity : 1;
+            // A stack keeps its count even when Safe mode exposes a conservative
+            // 1/0 cap (e.g. 99 Remembrances from Expanded Limits).
+            const qty = isQuantityStack(it) ? it.quantity : 1;
             bump(it.familyId || it.baseId || it.id, 'inv', qty);
         });
         charStorage.forEach(it => {
-            const qty = it.category === 'Item' || it.maxInventory > 1 || it.maxStorage > 1 ? it.quantity : 1;
+            const qty = isQuantityStack(it) ? it.quantity : 1;
             bump(it.familyId || it.baseId || it.id, 'storage', qty);
         });
         return m;
@@ -472,7 +477,9 @@ export function DatabaseTab({columnVisibility, platform, charIndex, inventoryVer
                 if (invTooLarge) parts.push(`\nSelection needs ${lastResult.neededInv} Inventory slots, but the game allows at most ${invMaxSlots}. Reduce the selection.`);
                 if (storeTooLarge) parts.push(`\nSelection needs ${lastResult.neededStore} Storage slots, but the game allows at most ${storageMaxSlots}. Reduce the selection.`);
                 if (removals.length > 0) parts.push(`\nRemove at least ${removals.join(' and ')} to make room.`);
-                parts.push(`\n0 / ${lastResult.requested} items added.`);
+                // An earlier call of this batch may already have added items.
+                parts.push(`\n${totalAdded} / ${totalRequested} items added.`);
+                if (totalAdded > 0) onItemsAdded?.();
 
                 setConfirmModal(null);
                 setErrorModal({

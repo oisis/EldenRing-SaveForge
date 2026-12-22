@@ -461,6 +461,9 @@ func (a *App) ApplyBuildTemplateV2ToCharacterJSON(charIdx int, jsonText string, 
 
 	slot := &a.save.Slots[charIdx]
 	snapshot := core.SnapshotSlot(slot)
+	// A session that is current now stays current after this apply's own slot
+	// writes; an already stale one must keep being refused on save.
+	sessionCurrent := needsSession && sess.BaseRevision == editor.ComputeBaseRevision(slot)
 	profileSummarySnapshot := a.save.ProfileSummaries[charIdx]
 
 	// Phase 7a — workspace snapshot for atomic rollback in the
@@ -936,7 +939,13 @@ func (a *App) ApplyBuildTemplateV2ToCharacterJSON(charIdx int, jsonText string, 
 	// PatchEquippedSpell with pre-validation; a non-nil error means no
 	// byte was mutated.
 	if len(spellWrites) > 0 {
-		if err := slot.WriteSpells(spellWrites); err != nil {
+		// Validated here so memory stones and talismans written above count.
+		spellWrites, spellWarn, spellErr := filterSpellWrites(slot, spellWrites)
+		report.Warnings = append(report.Warnings, spellWarn...)
+		if spellErr == nil {
+			spellErr = slot.WriteSpells(spellWrites)
+		}
+		if err := spellErr; err != nil {
 			rollbackBoth()
 			report.OK = false
 			report.Errors = append(report.Errors, templates.ImportPreviewIssue{
@@ -997,6 +1006,9 @@ func (a *App) ApplyBuildTemplateV2ToCharacterJSON(charIdx int, jsonText string, 
 		LayoutStorageExtrasPreserved:   layoutRes.storageExtras,
 	}
 	if needsSession {
+		if sessionCurrent {
+			sess.BaseRevision = editor.ComputeBaseRevision(slot)
+		}
 		ws := sess.Workspace
 		result.Workspace = &ws
 	}
@@ -1504,12 +1516,11 @@ func planV2ItemsAddMissing(snap editor.InventoryWorkspaceSnapshot, entries []tem
 func executeV2ItemsPlans(snap *editor.InventoryWorkspaceSnapshot, plans []v2ItemsPlannedAdd, override *WeaponLevelOverride) (v2ItemsApplyResult, error) {
 	res := v2ItemsApplyResult{warnings: []templates.ImportPreviewIssue{}}
 	for _, p := range plans {
-		var targetPos int
+		items := &snap.InventoryItems
 		if p.Container == editor.ContainerStorage {
-			targetPos = len(snap.StorageItems)
-		} else {
-			targetPos = len(snap.InventoryItems)
+			items = &snap.StorageItems
 		}
+		targetPos := len(*items)
 		spec := editor.AddItemSpec{
 			BaseItemID: p.Entry.ItemID,
 			Quantity:   p.Entry.Quantity,
@@ -1517,19 +1528,25 @@ func executeV2ItemsPlans(snap *editor.InventoryWorkspaceSnapshot, plans []v2Item
 		if err := editor.AddItem(snap, spec, p.Container, targetPos); err != nil {
 			return res, fmt.Errorf("AddItem v2 entry %q (baseItemID=0x%08X): %w", p.Entry.EntryID, p.Entry.ItemID, err)
 		}
-		var added *editor.EditableItem
 		if p.Container == editor.ContainerStorage {
-			added = &snap.StorageItems[targetPos]
 			res.addedStorage++
 		} else {
-			added = &snap.InventoryItems[targetPos]
 			res.addedInventory++
 		}
-		if added.IsWeapon {
+		// quantity > 1 adds one record per weapon copy; patch each of them.
+		for pos := targetPos; pos < len(*items); pos++ {
+			added := &(*items)[pos]
+			if !added.IsWeapon {
+				break
+			}
 			patch := editor.WeaponPatch{}
 			if p.Entry.UpgradeLevel != nil && *p.Entry.UpgradeLevel > 0 {
-				patch.SetUpgrade = true
-				patch.Upgrade = int(*p.Entry.UpgradeLevel)
+				if added.MaxUpgrade == 0 {
+					res.warnings = append(res.warnings, unupgradeableWeaponWarning(added, int(*p.Entry.UpgradeLevel), p.Container))
+				} else {
+					patch.SetUpgrade = true
+					patch.Upgrade = int(*p.Entry.UpgradeLevel)
+				}
 			}
 			if p.Entry.InfusionName != "" {
 				patch.SetInfusionName = true

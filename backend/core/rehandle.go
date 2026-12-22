@@ -70,6 +70,9 @@ func RehandleInventoryRecord(slot *SaveSlot, scope string, row int) (RehandleCha
 		return zero, cause
 	}
 
+	if needsGaItem {
+		restoreNativeGaItemOrder(slot)
+	}
 	newHandle, err := generateUniqueHandle(slot, prefix)
 	if err != nil {
 		return restore(fmt.Errorf("RehandleInventoryRecord: %w", err))

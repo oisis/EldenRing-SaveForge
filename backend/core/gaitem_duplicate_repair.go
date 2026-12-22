@@ -345,6 +345,13 @@ func gaItemDuplicateEquipState(slot *SaveSlot, handle uint32, a, b GaItemFull) g
 	if slot.EquipItemsIDOffset <= 0 || slot.EquipItemsIDOffset+ChrAsmEquipmentSize > len(slot.Data) {
 		return equipStateUnavailable
 	}
+	handles, err := EquippedInventoryHandles(slot)
+	if err != nil {
+		return equipStateUnavailable
+	}
+	if _, ok := handles[handle]; ok {
+		return equipStateEquipped
+	}
 	equipped := make(map[uint32]bool)
 	for _, v := range readEquipSection(slot.Data, slot.EquipItemsIDOffset) {
 		if v != GaHandleEmpty && v != GaHandleInvalid {

@@ -1,7 +1,7 @@
 import {useEffect, useState, useMemo, useRef, useDeferredValue} from 'react';
 import toast from '../lib/toast';
 import {useVirtualizer} from '@tanstack/react-virtual';
-import {GetCharacter, SaveCharacter, RemoveItemsFromCharacter, GetItemDetail} from '../../wailsjs/go/main/App';
+import {GetCharacter, SaveCharacter, RemoveItemRecordsFromCharacter, GetItemDetail} from '../../wailsjs/go/main/App';
 import {vm, db, editor} from '../../wailsjs/go/models';
 import {CategorySelect} from './CategorySelect';
 import {RiskBadge} from './RiskBadge';
@@ -30,9 +30,19 @@ const CATEGORY_LABEL: Record<string, string> = {
     talismans: 'Talismans', info: 'Info',
 };
 
+// One physical record; a handle alone can be shared by several (talismans).
+type RecordRef = {container: string; row: number; handle: number};
+
+const recordRef = (item: vm.ItemViewModel): RecordRef => {
+    const {container, row, handle} = item as vm.ItemViewModel & RecordRef;
+    return {container, row, handle};
+};
+
 interface InventoryTabProps {
     charIndex: number;
     inventoryVersion: number;
+    saveLoadKey?: number;
+    templateApplyRevision?: number;
     columnVisibility: {
         id: boolean;
         category: boolean;
@@ -45,7 +55,7 @@ interface InventoryTabProps {
     onToggleFavorites?: () => void;
 }
 
-export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, showFlaggedItems, category, setCategory, onMutate, showOnlyFavorites = false, onToggleFavorites }: InventoryTabProps) {
+export function InventoryTab({ charIndex, inventoryVersion, saveLoadKey, templateApplyRevision, columnVisibility, showFlaggedItems, category, setCategory, onMutate, showOnlyFavorites = false, onToggleFavorites }: InventoryTabProps) {
     const {isFav, toggle: toggleFav} = useFavorites();
     const [search, setSearch] = useState('');
     const [subCategory, setSubCategory] = useState('all');
@@ -72,7 +82,7 @@ export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, sh
 
     // Selection + remove
     const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
-    const [removeModal, setRemoveModal] = useState<{handles: number[], names: string[]} | null>(null);
+    const [removeModal, setRemoveModal] = useState<{records: RecordRef[], names: string[]} | null>(null);
     const [isRemoving, setIsRemoving] = useState(false);
     const [brokenIcons, setBrokenIcons] = useState<Set<string>>(new Set());
     const [detailItem, setDetailItem] = useState<db.ItemEntry | null>(null);
@@ -84,11 +94,27 @@ export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, sh
         return () => window.removeEventListener(SAFETY_PROFILE_EVENT, handler);
     }, []);
 
+    const seenTemplateApply = useRef(templateApplyRevision);
     useEffect(() => {
-        workspace.start(charIndex).catch(() => { /* surfaced through workspace.lastError */ });
         setWeaponEditor(null);
+        // An applied template is staged only in the open session: keep that session.
+        const templateApplied = seenTemplateApply.current !== templateApplyRevision;
+        seenTemplateApply.current = templateApplyRevision;
+        if (templateApplied && workspace.sessionID && workspace.characterIndex === charIndex) {
+            workspace.reload();
+            return;
+        }
+        workspace.start(charIndex).catch(() => { /* surfaced through workspace.lastError */ });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [charIndex, inventoryVersion]);
+    }, [charIndex, inventoryVersion, templateApplyRevision]);
+
+    // Edits and selection are keyed by handle, which only means something for one character of one save.
+    useEffect(() => {
+        setEditedInv({});
+        setEditedStorage({});
+        setSelectedKeys(new Set());
+        setRemoveModal(null);
+    }, [charIndex, saveLoadKey]);
 
     const toggleSelect = (key: string) => {
         setSelectedKeys(prev => {
@@ -109,15 +135,15 @@ export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, sh
 
     const handleRemoveSelected = () => {
         const items = filteredOwnedItems.filter(i => !i.readOnly && selectedKeys.has(rowKey(i)));
-        const handles = items.flatMap(i => [i.invHandle, i.storageHandle].filter(h => h !== 0));
-        setRemoveModal({ handles, names: items.map(i => i.name) });
+        setRemoveModal({ records: items.flatMap(i => i.records), names: items.map(i => i.name) });
     };
 
     const confirmRemove = async (fromInventory: boolean, fromStorage: boolean) => {
         if (!removeModal || isRemoving) return;
         setIsRemoving(true);
         try {
-            await RemoveItemsFromCharacter(charIndex, removeModal.handles, fromInventory, fromStorage);
+            const records = removeModal.records.filter(r => r.container === 'storage_common' ? fromStorage : fromInventory);
+            await RemoveItemRecordsFromCharacter(charIndex, records);
             setSelectedKeys(new Set());
             setRemoveModal(null);
             // Reload inventory
@@ -217,6 +243,7 @@ export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, sh
         equippedByWeaponName: string;
         aowHandleShared: boolean;
         uid: string;
+        records: RecordRef[];
     };
 
     // uid is a per-record unique React key. Talismans store N copies as N separate
@@ -261,8 +288,10 @@ export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, sh
                     equippedByWeaponName: item.equippedByWeaponName ?? '',
                     aowHandleShared: item.aowHandleShared ?? false,
                     uid: '',
+                    records: [recordRef(item)],
                 });
             } else {
+                const stackRecords = [...stackableMap.get(item.id)?.records ?? [], recordRef(item)];
                 stackableMap.set(item.id, {
                     id: item.id, baseId: item.baseId || item.id, name: item.name,
                     category: item.category, subCategory: item.subCategory, subGroup: item.subGroup ?? '',
@@ -278,6 +307,7 @@ export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, sh
                     equippedByWeaponName: '',
                     aowHandleShared: false,
                     uid: '',
+                    records: stackRecords,
                 });
             }
         });
@@ -299,11 +329,13 @@ export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, sh
                     equippedByWeaponName: item.equippedByWeaponName ?? '',
                     aowHandleShared: item.aowHandleShared ?? false,
                     uid: '',
+                    records: [recordRef(item)],
                 });
             } else {
                 const existing = stackableMap.get(item.id);
                 if (existing) {
                     existing.inStorage = true;
+                    existing.records.push(recordRef(item));
                     existing.storageHandle = item.handle;
                     existing.storageQty = item.quantity;
                 } else {
@@ -322,6 +354,7 @@ export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, sh
                         equippedByWeaponName: '',
                         aowHandleShared: false,
                         uid: '',
+                        records: [recordRef(item)],
                     });
                 }
             }
@@ -343,6 +376,7 @@ export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, sh
                 equippedByWeaponName: item.equippedByWeaponName ?? '',
                 aowHandleShared: item.aowHandleShared ?? false,
                 uid: '',
+                records: [],
             });
         });
 
@@ -543,7 +577,7 @@ export function InventoryTab({ charIndex, inventoryVersion, columnVisibility, sh
                                 <svg className="w-6 h-6 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                             </div>
                             <div>
-                                <h3 className="text-sm font-black uppercase tracking-widest text-foreground">Remove {removeModal.handles.length} item{removeModal.handles.length > 1 ? 's' : ''}?</h3>
+                                <h3 className="text-sm font-black uppercase tracking-widest text-foreground">Remove {removeModal.records.length} item{removeModal.records.length > 1 ? 's' : ''}?</h3>
                                 <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-0.5">Choose what to remove</p>
                             </div>
                         </div>

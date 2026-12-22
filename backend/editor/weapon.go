@@ -82,7 +82,10 @@ func UpdateWeapon(snap *InventoryWorkspaceSnapshot, uid string, patch WeaponPatc
 		if patch.Upgrade < 0 {
 			return fmt.Errorf("UpdateWeapon: upgrade %d is negative", patch.Upgrade)
 		}
-		if it.MaxUpgrade > 0 && patch.Upgrade > it.MaxUpgrade {
+		// A non-upgradeable weapon may keep the level it was loaded with, so
+		// re-sending it does not block other changes.
+		keepsLevel := it.MaxUpgrade == 0 && patch.Upgrade == it.CurrentUpgrade
+		if patch.Upgrade > it.MaxUpgrade && !keepsLevel {
 			return fmt.Errorf("UpdateWeapon: upgrade %d exceeds MaxUpgrade %d for %s",
 				patch.Upgrade, it.MaxUpgrade, it.Name)
 		}

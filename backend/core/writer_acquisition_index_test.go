@@ -25,9 +25,11 @@ func TestAddToInventory_MassBatchesUseDistinctAcquisitionBuckets(t *testing.T) {
 		items     func(*SaveSlot) []InventoryItem
 	}{
 		{
+			// The game has no reserved range: with counter 139 on a new character
+			// it wrote 279, so every index here must follow the stored counter.
 			name:  "inventory",
 			slot:  buildNextEquipFixture(t, nil, 420, 312),
-			floor: InvEquipReservedMax,
+			floor: 312,
 			items: func(slot *SaveSlot) []InventoryItem { return slot.Inventory.CommonItems },
 		},
 		{
@@ -35,8 +37,7 @@ func TestAddToInventory_MassBatchesUseDistinctAcquisitionBuckets(t *testing.T) {
 			// (NextEquipIndex=0, NextAcquisitionSortId=1), so the first insert here
 			// exercises the confirmed empty-init contract (Index=2), while the rest
 			// of the batch exercises the T320-pending stride-2 hypothesis. Storage
-			// has no reserved equipment range, so its floor is 2, not
-			// InvEquipReservedMax (that constant is Inventory-specific).
+			// indices start at 2.
 			name:      "storage",
 			slot:      buildStorageFixture(t, 0, 1),
 			isStorage: true,
@@ -77,11 +78,11 @@ func TestAddToInventory_MassBatchesUseDistinctAcquisitionBuckets(t *testing.T) {
 						tc.slot.Storage.NextEquipIndex, wantEquip, massAddBatchSize*massAddBatchCount-1, preNextEquip)
 				}
 			} else {
-				// T050/T210: each new Inventory.CommonItems record advances NextEquipIndex
-				// by exactly one, so a batch of N new records advances it by exactly N.
-				wantEquip := preNextEquip + uint32(massAddBatchSize*massAddBatchCount)
+				// NextEquipIndex is 384 + the highest row used and never drops: N records
+				// in an empty inventory end at row N-1.
+				wantEquip := max(preNextEquip, uint32(KeyItemCount+massAddBatchSize*massAddBatchCount-1))
 				if tc.slot.Inventory.NextEquipIndex != wantEquip {
-					t.Fatalf("NextEquipIndex: got %d, want %d (preserved %d + %d new records)",
+					t.Fatalf("NextEquipIndex: got %d, want %d (was %d, %d new records)",
 						tc.slot.Inventory.NextEquipIndex, wantEquip, preNextEquip, massAddBatchSize*massAddBatchCount)
 				}
 			}
@@ -98,7 +99,7 @@ func assertDistinctAcquisitionBuckets(t *testing.T, items []InventoryItem, floor
 			continue
 		}
 		if item.Index <= floor {
-			t.Fatalf("row %d: Index %d is inside reserved range (floor %d)", row, item.Index, floor)
+			t.Fatalf("row %d: Index %d is not above the counter (%d)", row, item.Index, floor)
 		}
 
 		bucket := item.Index >> 1

@@ -2,8 +2,8 @@ package data
 
 // WorldPickupFlagID maps inventory item ID → world pickup event flag ID.
 //
-// Many "1/0 cap" items in the game (Notes, Map fragments, About * tutorials,
-// Letters, Paintings, Cookbooks, Whetblades, Prayerbooks, Crystal Tears,
+// Many "1/0 cap" items in the game (Notes, Map fragments, Letters,
+// Paintings, Cookbooks, Whetblades, Prayerbooks, Crystal Tears,
 // quest items) exist at exactly one fixed world location (chest, corpse, or
 // shop). Cap is enforced by the inventory definition, but the game still
 // SPAWNS the world copy when the player walks past — and if their inventory
@@ -25,12 +25,10 @@ package data
 //     boss state, ending paths, or rune-effect activation. Spawning them via
 //     editor is fine; auto-flagging is not.
 //
-// Inferred entries (extrapolated from adjacent confirmed ranges, unverified):
-//   • 0x400023AA..0x400023B4 (About Fast Travel ... About Wielding Armaments):
-//     these tutorials are EMEVD-spawned with no ItemLotParam reference, but
-//     adjacent IDs 9100..9129 (0x238C..0x23A9) all use 550000+(id-9100)*10,
-//     so we extrapolate the same pattern. Setting the flag is harmless if
-//     unchecked, beneficial if EMEVD reuses the pattern.
+// "About *" tutorial notes are not listed. Flags 550000 + 10*n were once mapped
+// to them, but the game never sets those flags: none is set in any slot written
+// by the game, although the slots hold over 300 such notes. The game tracks them
+// in TutorialData instead (see AboutTutorialID).
 //
 // Intentional shared flag (NOT a duplicate bug):
 //   • 0x401EA3C8 (Hole-Laden Necklace) and 0x401EA3D0 (Ruins Map) both map
@@ -72,43 +70,6 @@ var WorldPickupFlagID = map[uint32]uint32{
 	0x4000220B:      69750, // Note: Frenzied Flame Village
 	0x4000220C:      69760, // Note: The Lord of Frenzied Flame
 	0x4000220D:      69770, // Note: Below the Capital
-
-	// ─── Abouts (base) (26) ───
-	0x4000238C:     550000, // About Sites of Grace
-	0x4000238E:     550020, // About Bows
-	0x4000238F:     550030, // About Crouching
-	0x40002390:     550040, // About Stance-Breaking
-	0x40002391:     550050, // About Stakes of Marika
-	0x40002392:     550060, // About Guard Counters
-	0x40002393:     550070, // About the Map
-	0x40002394:     550080, // About Guidance of Grace
-	0x40002395:     550090, // About Horseback Riding
-	0x40002396:     550100, // About Death
-	0x40002397:     550110, // About Summoning Spirits
-	0x40002398:     550120, // About Guarding
-	0x40002399:     550130, // About Item Crafting
-	0x4000239C:     550160, // About Adding Skills
-	0x4000239D:     550170, // About Birdseye Telescopes
-	0x4000239E:     550180, // About Spiritspring Jumping
-	0x4000239F:     550190, // About Vanquishing Enemy Groups
-	0x400023A1:     550210, // About Summoning Other Players
-	0x400023A2:     550220, // About Cooperative Multiplayer
-	0x400023A3:     550230, // About Competitive Multiplayer
-	0x400023A4:     550240, // About Invasion Multiplayer
-	0x400023A5:     550250, // About Hunter Multiplayer
-	0x400023A6:     550260, // About Summoning Pools
-	0x400023A7:     550270, // About Monument Icon
-	0x400023A8:     550280, // About Requesting Help from Hunters
-	0x400023A9:     550290, // About Skills
-	0x400023AA:     550300, // About Fast Travel to Sites of Grace (inferred)
-	0x400023AB:     550310, // About Strengthening Armaments (inferred)
-	0x400023AC:     550320, // About Roundtable Hold (inferred)
-	0x400023AE:     550340, // About Materials (inferred)
-	0x400023AF:     550350, // About Containers (inferred)
-	0x400023B0:     550360, // About Adding Affinities (inferred)
-	0x400023B1:     550370, // About Pouches (inferred)
-	0x400023B2:     550380, // About Dodging (inferred)
-	0x400023B4:     550400, // About Wielding Armaments (inferred)
 
 	// ─── Maps (base) (19) ───
 	0x40002198:      62010, // Map: Limgrave, West

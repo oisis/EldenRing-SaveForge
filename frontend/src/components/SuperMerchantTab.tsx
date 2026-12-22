@@ -29,7 +29,7 @@ const MAX_STOCK = 255;
 // ShopLineupParam addresses items through equipType; only these five item-ID
 // prefixes have a shop equivalent, so anything else is not offerable.
 const SHOP_ITEM_PREFIXES = [0x00000000, 0x10000000, 0x20000000, 0x40000000, 0x80000000];
-const isShopSellable = (id: number) => SHOP_ITEM_PREFIXES.includes((id >>> 0) & 0xF0000000);
+const isShopSellable = (id: number) => SHOP_ITEM_PREFIXES.includes((id & 0xF0000000) >>> 0);
 
 const rowKey = (r: application.ShopStockRow): RowDraft => ({
     itemId: r.itemId,

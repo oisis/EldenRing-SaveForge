@@ -46,3 +46,19 @@ describe('DiagnosticsModal (post-load all-loaded report)', () => {
         expect(await screen.findByText('Fixed duplicate index')).toBeInTheDocument();
     });
 });
+
+describe('DiagnosticsModal repair notification', () => {
+    it('reports a finished repair so the app can refresh, but not a failed one', async () => {
+        const onRepaired = vi.fn();
+        RepairAllLoadedSlots.mockRejectedValueOnce(new Error('repair failed'));
+        RepairAllLoadedSlots.mockResolvedValueOnce({ fixed: [], skipped: [] });
+        render(<DiagnosticsModal initialReport={reportWithIssue()} onClose={vi.fn()} onRepaired={onRepaired} />);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Repair' }));
+        await screen.findByRole('button', { name: 'Repair' });
+        expect(onRepaired).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Repair' }));
+        await waitFor(() => expect(onRepaired).toHaveBeenCalledTimes(1));
+    });
+});

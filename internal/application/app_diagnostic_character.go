@@ -543,7 +543,7 @@ func planItemSection(records []core.InventoryItem, submitted map[uint32]vm.ItemV
 		if !ok {
 			continue
 		}
-		planned := vm.NormalizeItemQuantityForMode(vmItem, isStorage, useTechnicalCaps)
+		planned := vm.PlannedItemQuantity(vmItem, rec.Quantity, isStorage, useTechnicalCaps)
 		if planned == rec.Quantity {
 			continue
 		}

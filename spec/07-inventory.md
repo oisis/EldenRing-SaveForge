@@ -196,8 +196,8 @@ Called once during `LoadSave`:
 1. `invStart := s.MagicOffset + InvStartFromMagic`.
 2. Validates `invStart + InvSafetyMargin < len(s.Data)` — when the slot is empty or corrupted, the parser skips inventory.
 3. `Inventory.Read(ir, CommonItemCount, KeyItemCount)` loads records + counters.
-4. **Reconcile `NextAcquisitionSortId`**: find `maxIdx = max(Index)` over `CommonItems` with non-empty handle; if `NextAcquisitionSortId <= maxIdx`, set `NextAcquisitionSortId = maxIdx + 1` (in-memory only).
-5. **Reconcile `NextEquipIndex`**: if `NextEquipIndex < NextAcquisitionSortId`, set `NextEquipIndex = NextAcquisitionSortId` **and** perform a binary write-back at `nextEquipIndexOff` (for `Version > 0`).
+4. **Convert `NextAcquisitionSortId`**: the save holds a bucket number, so the in-memory value is twice that. If it is not above `max(Index)` over `CommonItems` and `KeyItems`, it becomes `max(Index) + 1` (in memory only).
+5. `NextEquipIndex` stays exactly as the game wrote it. Raising it to `NextAcquisitionSortId` used to corrupt the slot (CE-108255-1).
 6. `ReconcileInventoryHeader(s)` — recomputes and writes the binary `common_item_count` header at `invStart - 4`.
 
 After these steps:
@@ -228,7 +228,7 @@ Write-side semantics for inventory:
 | Common items max slots | 2688 | `CommonItemCount` | `Inventory.Read` (slice allocation of this length); `ReconcileInventoryHeader` |
 | Key items max slots | 384 | `KeyItemCount` | as above |
 | Bytes per record | 12 | `InvRecordLen` | `Inventory.Read`, allocator, transfer |
-| Reserved acquisition range | 0..432 | `InvEquipReservedMax` | `app_inventory_order.go` (acquisition stride-2 base) |
+| Lowest index written by reorder and repair | above 432 | `InvEquipReservedMax` | `app_inventory_order.go` (acquisition stride-2 base). An editor choice; the game has no reserved range |
 
 ### Trailing counters
 
@@ -236,8 +236,8 @@ Write-side semantics for inventory:
 |---|---|---|---|
 | `common_item_count` header | u32 | `invStart - 4` | yes, `ReconcileInventoryHeader` (binary write-back) |
 | `key_count` header | u32 | `invStart + CommonItemCount × 12` | no (Save Forge's parser skips it and does not currently reconcile it; T071 proves the game writes it as the count of physical KeyItems records, increasing only for a genuinely new record — `needs verification` only whether Save Forge must reconcile it in its own write path to stay fully consistent with the game) |
-| `NextEquipIndex` | u32 | `nextEquipIndexOff` (after KeyItems) | yes, if `< NextAcquisitionSortId` (binary write-back) |
-| `NextAcquisitionSortId` | u32 | `nextAcqSortIdOff` (after NextEquipIndex) | yes, in-memory without write-back (binary updated by allocator/reorder) |
+| `NextEquipIndex` | u32 | `nextEquipIndexOff` (after KeyItems) | no, kept as stored |
+| `NextAcquisitionSortId` | u32 | `nextAcqSortIdOff` (after NextEquipIndex) | in memory only: twice the stored bucket number, raised above `max(Index)` when needed |
 
 ### UI capacity gap (callout)
 
@@ -253,12 +253,11 @@ The read-side inventory layer must satisfy several relations. Full list of invar
 - No two entries from `CommonItems ∪ KeyItems` with a non-empty handle may share the same `Index` (check `duplicate_index`); repair: `RepairDuplicateInventoryIndices`.
 - `slot.GaMap[h] != 0` for every handle.
 - `common_item_count` header == number of non-empty records in `CommonItems` (enforced by `ReconcileInventoryHeader` at load and after every mutation).
-- `NextEquipIndex >= NextAcquisitionSortId` after reconcile (enforced by `mapInventory`).
 - `NextAcquisitionSortId > max(Index)` after reconcile (enforced by `mapInventory`).
 
 ### Mechanics of `NextEquipIndex`
 
-Historically called the "visibility gate" — hypothesis that the game hides entries with `Index >= NextEquipIndex` (the item exists in the binary, but the UI does not show it). Save Forge detects and fixes `NextEquipIndex < NextAcquisitionSortId` on every load. The mechanic itself (whether the game **definitely** hides items with `Index >= NextEquipIndex` in the current game patch) — `needs verification` via fresh in-game verification.
+`NextEquipIndex` tracks the top row of `CommonItems`: `384 + row`. It says nothing about `Index` and hides no items. The rules are in [Verified write contracts](#verified-write-contracts-native-save-evidence).
 
 ---
 
@@ -273,23 +272,28 @@ for the pipeline-level evidence they pair with, and
 [10 → Verified write contracts](10-storage.md#verified-write-contracts-native-save-evidence)
 for the contrasting Storage-side rules.
 
-- **`Index` derivation**: for a genuinely new `Inventory.CommonItems` record,
-  `Index` derives from `NextAcquisitionSortId` as a high-water mark — the new
-  record's `Index` is `mark+1`.
-- **`NextEquipIndex` (T050/T210)**: a genuinely new `Inventory.CommonItems`
-  record advances `NextEquipIndex` by **exactly one**. This is a local,
-  per-insert step; `NextEquipIndex` must never be reconciled to
-  `NextAcquisitionSortId`, and must never be set to the new record's own
-  `Index`.
-- **`Inventory.KeyItems` (T070/T071)**: KeyItems share
-  `Inventory.NextAcquisitionSortId` with CommonItems, but adding a Key Item
-  does **not** advance `NextEquipIndex` — the CommonItems `+1` contract above
-  is not evidence for KeyItems. Cookbooks are routed through this KeyItems
-  path (T071).
+The rules below were read from saves written by game 1.17.2 before and after
+buying, picking up, using, depositing and withdrawing items. The same operations
+done in Save Forge give the same rows, indices and counters.
 
-These contracts cover only the "genuinely new record" case exercised by the
-cited tests. Tutorial, EventFlag, Info Item, and crafting-flag behavior
-triggered alongside these items is out of scope here.
+- **`Index`**: the stored `NextAcquisitionSortId` is a bucket number. A new
+  record gets `Index = 2 * bucket + bit` and the counter goes up by one. There is
+  no reserved range: a new character holds items at indices 279 to 344.
+- **Low bit of `Index`**: 1 means the item is new (the game shows a yellow mark),
+  0 means the player has seen it. A bought or found item starts at 1, an item
+  taken out of Storage at 0. The game clears the bit when the item is viewed.
+- **Growing stack**: takes the next bucket and keeps its low bit. A shrinking
+  stack keeps its `Index`. Both hold for `CommonItems`, `KeyItems` and Storage.
+- **Rows**: a new record fills the first empty row, and existing records never
+  move. An emptied row is all zeros.
+- **`NextEquipIndex`**: a record written above the current top row raises it to
+  `384 + row`. Filling a gap leaves it alone. When the row it points at is
+  emptied, it drops by exactly one, even if the rows below are empty too.
+- **`Inventory.KeyItems` (T070/T071)**: share `NextAcquisitionSortId` with
+  `CommonItems` and never change `NextEquipIndex`. The game writes the number of
+  records to the `key_count` header.
+- **"About" notes**: the game records them in TutorialData and sets no event flag
+  for them.
 
 ---
 
@@ -337,7 +341,6 @@ slot.GaItems[3] = GaItemFull{
 
 ## Known limits / needs verification
 
-- **Mechanics of `NextEquipIndex` as a "visibility gate"** — the code reconciles the value on every load, but the effect on the game (whether items with `Index >= NextEquipIndex` really are hidden in the current game patch) — `needs verification`.
 - **`key_count` header (4 B between common and key)** — the parser skips it, Save Forge does not reconcile. T071 confirms the game does write it (tracks the physical KeyItems record count, incrementing only on a genuinely new record); whether Save Forge's write path needs to reconcile it — `needs verification`.
 - **Top bit of `Quantity` (`& 0x80000000`)** — the application masks via `& 0x7FFFFFFF` in many places (`app.go:364, 378, 389`), suggesting that the game uses this bit as a flag in some slots. Specific meaning — `needs verification`.
 - **`InvSafetyMargin = 0x9000`** vs actual section size `0x900C` — the 12-byte difference is an intentional rounding of the validation threshold, but **not** a reserve — `needs verification` whether this margin ever causes legal inventory to be skipped for edge-case saves.

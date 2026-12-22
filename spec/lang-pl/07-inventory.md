@@ -196,8 +196,8 @@ Wywoływane raz przy `LoadSave`:
 1. `invStart := s.MagicOffset + InvStartFromMagic`.
 2. Walidacja `invStart + InvSafetyMargin < len(s.Data)` — gdy slot jest pusty lub uszkodzony, parser pomija inventory.
 3. `Inventory.Read(ir, CommonItemCount, KeyItemCount)` ładuje rekordy + countery.
-4. **Reconcile `NextAcquisitionSortId`**: znajdź `maxIdx = max(Index)` po `CommonItems` z non-empty handle; jeśli `NextAcquisitionSortId <= maxIdx`, ustaw `NextAcquisitionSortId = maxIdx + 1` (in-memory only).
-5. **Reconcile `NextEquipIndex`**: jeśli `NextEquipIndex < NextAcquisitionSortId`, ustaw `NextEquipIndex = NextAcquisitionSortId` **i** wykonaj write-back binarny pod `nextEquipIndexOff` (dla `Version > 0`).
+4. **Przeliczenie `NextAcquisitionSortId`**: save trzyma numer bucketu, więc wartość w pamięci jest dwa razy większa. Jeśli nie przekracza `max(Index)` z `CommonItems` i `KeyItems`, staje się `max(Index) + 1` (tylko w pamięci).
+5. `NextEquipIndex` zostaje dokładnie taki, jak zapisała go gra. Podnoszenie go do `NextAcquisitionSortId` psuło slot (CE-108255-1).
 6. `ReconcileInventoryHeader(s)` — przelicza i zapisuje binarne `common_item_count` header pod `invStart - 4`.
 
 Po tych krokach:
@@ -228,7 +228,7 @@ Write-side semantics dla inventory:
 | Common items max slots | 2688 | `CommonItemCount` | `Inventory.Read` (alokacja slice'a o tej długości); `ReconcileInventoryHeader` |
 | Key items max slots | 384 | `KeyItemCount` | jak wyżej |
 | Bytes per record | 12 | `InvRecordLen` | `Inventory.Read`, allocator, transfer |
-| Reserved acquisition range | 0..432 | `InvEquipReservedMax` | `app_inventory_order.go` (acquisition stride-2 base) |
+| Najniższy indeks zapisywany przez reorder i naprawę | powyżej 432 | `InvEquipReservedMax` | `app_inventory_order.go` (acquisition stride-2 base). Decyzja edytora; gra nie ma zarezerwowanego zakresu |
 
 ### Trailing counters
 
@@ -236,8 +236,8 @@ Write-side semantics dla inventory:
 |---|---|---|---|
 | `common_item_count` header | u32 | `invStart - 4` | tak, `ReconcileInventoryHeader` (binary write-back) |
 | `key_count` header | u32 | `invStart + CommonItemCount × 12` | nie (parser Save Forge go skipuje i obecnie go nie reconciluje; T071 dowodzi, że gra zapisuje go jako liczbę fizycznych rekordów KeyItems, zwiększaną tylko przy dodaniu genuinely new rekordu — `needs verification` pozostaje tylko to, czy Save Forge musi go reconciliować we własnym write path, żeby zostać w pełni spójnym z grą) |
-| `NextEquipIndex` | u32 | `nextEquipIndexOff` (po KeyItems) | tak, jeśli `< NextAcquisitionSortId` (binary write-back) |
-| `NextAcquisitionSortId` | u32 | `nextAcqSortIdOff` (po NextEquipIndex) | tak, w-memory bez write-back (binary aktualizowane przez allocator/reorder) |
+| `NextEquipIndex` | u32 | `nextEquipIndexOff` (po KeyItems) | nie, zostaje wartość z save'a |
+| `NextAcquisitionSortId` | u32 | `nextAcqSortIdOff` (po NextEquipIndex) | tylko w pamięci: dwukrotność zapisanego numeru bucketu, w razie potrzeby podniesiona powyżej `max(Index)` |
 
 ### UI capacity gap (callout)
 
@@ -253,12 +253,11 @@ Read-side warstwa inventory musi spełniać kilka relacji. Pełna lista invarian
 - Żadne dwa wpisy `CommonItems ∪ KeyItems` z non-empty handle nie mogą mieć tego samego `Index` (check `duplicate_index`); naprawa: `RepairDuplicateInventoryIndices`.
 - `slot.GaMap[h] != 0` dla każdego handle.
 - `common_item_count` header == liczba non-empty rekordów w `CommonItems` (egzekwowane przez `ReconcileInventoryHeader` przy load i po każdej mutacji).
-- `NextEquipIndex >= NextAcquisitionSortId` po reconcile (egzekwowane przez `mapInventory`).
 - `NextAcquisitionSortId > max(Index)` po reconcile (egzekwowane przez `mapInventory`).
 
 ### Mechanika `NextEquipIndex`
 
-Historycznie nazywana "bramką widoczności" — hipoteza, że gra ukrywa wpisy z `Index >= NextEquipIndex` (item istnieje w binarce, ale UI go nie pokazuje). Save Forge wykrywa i naprawia `NextEquipIndex < NextAcquisitionSortId` przy każdym load. Sama mechanika (czy gra **na pewno** ukrywa items z `Index >= NextEquipIndex` w aktualnym game patchu) — `needs verification` przez świeżą weryfikację in-game.
+`NextEquipIndex` śledzi najwyższy zajęty wiersz `CommonItems`: `384 + wiersz`. Nie ma związku z `Index` i niczego nie ukrywa. Reguły są w sekcji [Verified write contracts](#verified-write-contracts-native-save-evidence).
 
 ---
 
@@ -273,22 +272,28 @@ dla dowodów na poziomie pipeline, z którymi się to łączy, i
 [10 → Verified write contracts](10-storage.md#verified-write-contracts-native-save-evidence)
 dla kontrastujących reguł po stronie Storage.
 
-- **Wyprowadzenie `Index`**: dla genuinely new rekordu
-  `Inventory.CommonItems` `Index` wyprowadza się z `NextAcquisitionSortId` jako
-  high-water mark — `Index` nowego rekordu to `mark+1`.
-- **`NextEquipIndex` (T050/T210)**: genuinely new rekord
-  `Inventory.CommonItems` zwiększa `NextEquipIndex` o **dokładnie jeden**. To
-  lokalny krok per-insert; `NextEquipIndex` nigdy nie może być reconciled do
-  `NextAcquisitionSortId` ani ustawiony na `Index` nowego rekordu.
-- **`Inventory.KeyItems` (T070/T071)**: KeyItems dzielą
-  `Inventory.NextAcquisitionSortId` z CommonItems, ale dodanie Key Item **nie**
-  zwiększa `NextEquipIndex` — kontrakt `+1` z CommonItems powyżej nie jest
-  dowodem dla KeyItems. Cookbooki są routowane przez tę ścieżkę KeyItems
-  (T071).
+Poniższe reguły odczytano z save'ów zapisanych przez grę 1.17.2 przed i po
+kupowaniu, podnoszeniu, używaniu, odkładaniu i wyjmowaniu przedmiotów. Te same
+operacje w Save Forge dają te same wiersze, indeksy i liczniki.
 
-Te kontrakty pokrywają wyłącznie przypadek "genuinely new record" testowany
-przez cytowane testy. Zachowanie tutorial, EventFlag, Info Item i
-crafting-flag wyzwalane razem z tymi itemami jest tu poza zakresem.
+- **`Index`**: zapisany `NextAcquisitionSortId` to numer bucketu. Nowy rekord
+  dostaje `Index = 2 * bucket + bit`, a licznik rośnie o jeden. Nie ma
+  zarezerwowanego zakresu: nowa postać ma przedmioty o indeksach od 279 do 344.
+- **Najniższy bit `Index`**: 1 oznacza nowy przedmiot (gra pokazuje żółty znak),
+  0 oznacza, że gracz już go widział. Kupiony lub znaleziony przedmiot zaczyna od
+  1, wyjęty ze Storage od 0. Gra zeruje bit po obejrzeniu przedmiotu.
+- **Rosnący stack**: bierze następny bucket i zachowuje najniższy bit. Malejący
+  stack zachowuje `Index`. Dotyczy to `CommonItems`, `KeyItems` i Storage.
+- **Wiersze**: nowy rekord zajmuje pierwszy pusty wiersz, a istniejące rekordy
+  nigdy się nie przesuwają. Opróżniony wiersz to same zera.
+- **`NextEquipIndex`**: rekord zapisany powyżej najwyższego wiersza podnosi go do
+  `384 + wiersz`. Wypełnienie luki go nie zmienia. Opróżnienie wiersza, na który
+  wskazuje, obniża go o dokładnie jeden, nawet gdy wiersze poniżej też są puste.
+- **`Inventory.KeyItems` (T070/T071)**: dzielą `NextAcquisitionSortId`
+  z `CommonItems` i nigdy nie zmieniają `NextEquipIndex`. Liczbę rekordów gra
+  zapisuje w nagłówku `key_count`.
+- **Notatki "About"**: gra zapisuje je w TutorialData i nie ustawia dla nich
+  żadnej flagi.
 
 ---
 
@@ -336,7 +341,6 @@ slot.GaItems[3] = GaItemFull{
 
 ## Known limits / needs verification
 
-- **Mechanika `NextEquipIndex` jako "bramki widoczności"** — kod reconciluje wartość przy każdym load, ale efekt na grze (czy items z `Index >= NextEquipIndex` są na pewno ukryte w aktualnym game patchu) — `needs verification`.
 - **`key_count` header (4 B między common a key)** — parser go skipuje, Save Forge nie reconciluje. T071 potwierdza, że gra go zapisuje (trzyma liczbę fizycznych rekordów KeyItems, inkrementując tylko przy genuinely new rekordzie); czy write path Save Forge musi go reconciliować — `needs verification`.
 - **Górny bit `Quantity` (`& 0x80000000`)** — aplikacja maskuje przez `& 0x7FFFFFFF` w wielu miejscach (`app.go:364, 378, 389`), co sugeruje, że gra używa tego bitu jako flag w niektórych slotach. Konkretne znaczenie — `needs verification`.
 - **`InvSafetyMargin = 0x9000`** vs faktyczny rozmiar sekcji `0x900C` — 12-bajtowa różnica jest świadomym zaokrągleniem progu walidacji, ale **nie** rezerwą — `needs verification`, czy ten margin nigdy nie powoduje skipowania legalnego inventory dla skrajnych save'ów.

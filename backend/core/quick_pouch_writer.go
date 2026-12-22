@@ -148,6 +148,15 @@ func validateQuickPouchDuplicates(s *SaveSlot, writes []resolvedQuickPouchWrite)
 	if err != nil {
 		return err
 	}
+	// Clearing a slot cannot create a duplicate, so it must work even when the
+	// save already holds one.
+	equipsQuick, equipsPouch := false, false
+	for _, write := range writes {
+		if write.handle != 0 {
+			equipsQuick = equipsQuick || write.slotIndex < equipItemDataQuickCount
+			equipsPouch = equipsPouch || write.slotIndex >= equipItemDataQuickCount
+		}
+	}
 	var final [quickPouchSlotCount]uint32
 	for i := range raw.QuickItems {
 		final[i] = raw.QuickItems[i].ItemID
@@ -158,8 +167,13 @@ func validateQuickPouchDuplicates(s *SaveSlot, writes []resolvedQuickPouchWrite)
 	for _, write := range writes {
 		final[write.slotIndex] = write.handle
 	}
-	if err := validateGoodsFamilyDuplicates("Quick Items", final[:equipItemDataQuickCount]); err != nil {
-		return err
+	if equipsQuick {
+		if err := validateGoodsFamilyDuplicates("Quick Items", final[:equipItemDataQuickCount]); err != nil {
+			return err
+		}
+	}
+	if !equipsPouch {
+		return nil
 	}
 	return validateGoodsFamilyDuplicates("Pouch", final[equipItemDataQuickCount:])
 }

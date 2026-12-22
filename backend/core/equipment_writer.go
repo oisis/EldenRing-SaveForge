@@ -441,7 +441,9 @@ func (s *SaveSlot) resolveTalismanValues(index int, handle uint32) (native nativ
 func validateTalismanDuplicates(s *SaveSlot, armamentsOff int, writes []resolvedEquipmentWrite) error {
 	hasTalismanWrite := false
 	for _, write := range writes {
-		if write.class == slotClassTalisman {
+		// Clearing a slot cannot create a duplicate, so it must work even when
+		// the save already holds one.
+		if write.class == slotClassTalisman && write.dynamic != GaHandleInvalid {
 			hasTalismanWrite = true
 			break
 		}

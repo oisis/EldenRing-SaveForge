@@ -146,7 +146,7 @@ func ValidatePreset(preset *CharacterPreset) []string {
 	}
 
 	c := &preset.Character
-	if c.Class > 9 {
+	if db.GetClassStats(c.Class) == nil {
 		warnings = append(warnings, fmt.Sprintf("Unknown class ID %d", c.Class))
 	}
 

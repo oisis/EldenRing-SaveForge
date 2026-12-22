@@ -110,19 +110,28 @@ func buildStorageFixtureDense(t *testing.T, n int, nextEquip, nextAcq uint32) *S
 	return slot
 }
 
-// TestNextEquipIndex_InvInsert verifies that inserting a genuinely NEW
-// Inventory.CommonItems record advances NextEquipIndex by exactly one — T050/T210
-// native evidence (Throwing Dagger add: NextEquipIndex 433 -> 434) — while
-// NextAcquisitionSortId advances past the newly assigned Index. This does not
-// reintroduce the CE-108255-1 global reconcile (see
-// TestNextEquipIndex_MapInventoryNoGlobalReconcile below): the +1 here is a
-// local per-insert step, never a jump to match NextAcquisitionSortId or the
-// item's own Index.
+// lastOccupiedCommonRow returns the highest Inventory.CommonItems row in use.
+func lastOccupiedCommonRow(slot *SaveSlot) int {
+	last := -1
+	for row, it := range slot.Inventory.CommonItems {
+		if it.GaItemHandle != GaHandleEmpty && it.GaItemHandle != GaHandleInvalid {
+			last = row
+		}
+	}
+	return last
+}
+
+// TestNextEquipIndex_InvInsert verifies that a new Inventory.CommonItems record
+// after the last row advances NextEquipIndex by exactly one (T050/T210 native
+// evidence: Throwing Dagger add, NextEquipIndex 433 -> 434) while
+// NextAcquisitionSortId advances past the newly assigned Index. NextEquipIndex
+// is 384 + the highest row used, so it never jumps to match
+// NextAcquisitionSortId or the item's own Index (CE-108255-1).
 func TestNextEquipIndex_InvInsert(t *testing.T) {
-	// Simulate genuine PC save: NextEquipIndex=500 well below NextAcquisitionSortId=1000.
-	items := make([]InventoryItem, 10)
+	// A genuine save: rows 0..116 in use, so NextEquipIndex = 384 + 116 = 500.
+	items := make([]InventoryItem, 117)
 	for i := range items {
-		items[i] = InventoryItem{GaItemHandle: uint32(0xB0000001 + i), Quantity: 1, Index: uint32(990 + i)}
+		items[i] = InventoryItem{GaItemHandle: uint32(0xB0000001 + i), Quantity: 1, Index: uint32(765 + 2*i)}
 	}
 	slot := buildNextEquipFixture(t, items, 500, 1000)
 	acqBefore := slot.Inventory.NextAcquisitionSortId // 1000
@@ -146,6 +155,27 @@ func TestNextEquipIndex_InvInsert(t *testing.T) {
 	wantAcq := acqBefore + 2
 	if slot.Inventory.NextAcquisitionSortId != wantAcq {
 		t.Errorf("NextAcquisitionSortId: got %d, want %d", slot.Inventory.NextAcquisitionSortId, wantAcq)
+	}
+}
+
+// TestNextEquipIndex_InvInsertIntoGap: NextEquipIndex is a high-water mark, so a
+// record that fills a freed row leaves it as it was (game 1.17.2).
+func TestNextEquipIndex_InvInsertIntoGap(t *testing.T) {
+	items := make([]InventoryItem, 117)
+	for i := range items {
+		if i != 40 {
+			items[i] = InventoryItem{GaItemHandle: uint32(0xB0000001 + i), Quantity: 1, Index: uint32(765 + 2*i)}
+		}
+	}
+	slot := buildNextEquipFixture(t, items, 500, 499)
+	if err := addToInventory(slot, 0xB0ABCDEF, 1, false, false, false); err != nil {
+		t.Fatalf("addToInventory: %v", err)
+	}
+	if got := slot.Inventory.CommonItems[40].GaItemHandle; got != 0xB0ABCDEF {
+		t.Fatalf("row 40 handle = %#x, want the new record", got)
+	}
+	if got := binary.LittleEndian.Uint32(slot.Data[slot.Inventory.nextEquipIndexOff:]); got != 500 {
+		t.Errorf("NextEquipIndex = %d, want 500", got)
 	}
 }
 

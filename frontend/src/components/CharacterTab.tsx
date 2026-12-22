@@ -18,6 +18,7 @@ interface Props {
     onNameChange?: () => void;
     onMutate: () => void;
     refreshKey?: number;
+    saveLoadKey?: number;
     addSettings: AddSettings;
     onAddSettingsChange: (s: AddSettings) => void;
     infuseTypes: db.InfuseType[];
@@ -34,16 +35,17 @@ const ATTRIBUTES = [
     { id: 'arcane', label: 'Arcane', abbr: 'Arc' },
 ];
 
-export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, addSettings, onAddSettingsChange, infuseTypes}: Props) {
+export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, saveLoadKey, addSettings, onAddSettingsChange, infuseTypes}: Props) {
     const safetyMode = useSafetyMode();
     const [char, setChar] = useState<vm.CharacterViewModel | null>(null);
     const [loading, setLoading] = useState(false);
     const [startingClasses, setStartingClasses] = useState<db.ClassStats[]>([]);
-    const isDirty = useRef(false);
+    // Fields the user changed since the last load; only these are written back.
+    const editedFields = useRef(new Set<string>());
     const [characterDirty, setCharacterDirty] = useState(false);
     const [applyOwnedWeaponLevels, setApplyOwnedWeaponLevels] = useState(false);
     const [applyingChanges, setApplyingChanges] = useState(false);
-    const prevCharIndex = useRef(charIndex);
+    const prevSource = useRef({charIndex, saveLoadKey});
 
     // Appearance state
     const [matchedPreset, setMatchedPreset] = useState<main.PresetInfo | null>(null);
@@ -60,21 +62,52 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, add
     // whenever a mutation bumps refreshKey (direct Apply, Apply from Mirror).
     useEffect(() => { refreshMatch(); }, [charIndex, refreshKey]);
 
+    const clearEdits = () => {
+        editedFields.current.clear();
+        setCharacterDirty(false);
+    };
+
     useEffect(() => {
-        const charChanged = prevCharIndex.current !== charIndex;
-        prevCharIndex.current = charIndex;
-        if (charChanged) {
-            isDirty.current = false;
-            setCharacterDirty(false);
+        const sourceChanged = prevSource.current.charIndex !== charIndex || prevSource.current.saveLoadKey !== saveLoadKey;
+        prevSource.current = {charIndex, saveLoadKey};
+        if (sourceChanged) {
+            clearEdits();
             setApplyOwnedWeaponLevels(false);
-        } else if (isDirty.current) {
+        } else if (editedFields.current.size > 0) {
             return;
         }
+        let cancelled = false;
         setLoading(true);
         GetCharacter(charIndex)
-            .then(res => { setChar(res); setLoading(false); })
-            .catch(() => setLoading(false));
-    }, [charIndex, refreshKey]);
+            .then(res => { if (!cancelled) { setChar(res); setLoading(false); } })
+            .catch(() => {
+                if (cancelled) return;
+                if (sourceChanged) setChar(null);
+                setLoading(false);
+            });
+        return () => { cancelled = true; };
+    }, [charIndex, refreshKey, saveLoadKey]);
+
+    const editForm = (patch: Record<string, unknown>) => {
+        const updated = vm.CharacterViewModel.createFrom({...char, ...patch});
+        Object.keys(patch)
+            .filter(key => patch[key] !== (char as any)[key])
+            .forEach(key => editedFields.current.add(key));
+        setCharacterDirty(true);
+        setChar(updated);
+        return updated;
+    };
+
+    // The form can be older than the save (other tabs write to it too), so only
+    // the edited fields are laid over a freshly read character.
+    const saveEditedFields = async (form: vm.CharacterViewModel) => {
+        const merged: any = {...await GetCharacter(charIndex)};
+        editedFields.current.forEach(key => { merged[key] = (form as any)[key]; });
+        const edited = (key: string) => editedFields.current.has(key);
+        if (edited('class') || ATTRIBUTES.some(a => edited(a.id))) merged.level = calculateLevel(merged);
+        await SaveCharacter(charIndex, vm.CharacterViewModel.createFrom(merged));
+        clearEdits();
+    };
 
     const getStatMin = (statId: string): number => {
         return char?.classBaseStats?.[statId] || 1;
@@ -85,10 +118,7 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, add
         const min = getStatMin(key);
         const clampedVal = Math.min(99, Math.max(min, val));
         const updatedData = {...char, [key]: clampedVal} as any;
-        updatedData.level = calculateLevel(updatedData);
-        isDirty.current = true;
-        setCharacterDirty(true);
-        setChar(vm.CharacterViewModel.createFrom(updatedData));
+        editForm({[key]: clampedVal, level: calculateLevel(updatedData)});
     };
 
     const handleClassChange = (classId: number) => {
@@ -104,15 +134,12 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, add
         const faith        = Math.max(char.faith,        nc.faith);
         const arcane       = Math.max(char.arcane,       nc.arcane);
         const level = calculateLevel({vigor, mind, endurance, strength, dexterity, intelligence, faith, arcane});
-        isDirty.current = true;
-        setCharacterDirty(true);
-        setChar(vm.CharacterViewModel.createFrom({
-            ...char,
+        editForm({
             class: classId,
             className: nc.name,
             classBaseStats: { vigor: nc.vigor, mind: nc.mind, endurance: nc.endurance, strength: nc.strength, dexterity: nc.dexterity, intelligence: nc.intelligence, faith: nc.faith, arcane: nc.arcane },
             vigor, mind, endurance, strength, dexterity, intelligence, faith, arcane, level,
-        }));
+        });
     };
 
     const handleGenderChange = async (targetGender: number) => {
@@ -143,9 +170,7 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, add
                 setApplyOwnedWeaponLevels(false);
             }
             if (characterDirty) {
-                await SaveCharacter(charIndex, char);
-                isDirty.current = false;
-                setCharacterDirty(false);
+                await saveEditedFields(char);
                 toast.success('Character data updated in memory');
                 onNameChange?.();
                 GetCharacter(charIndex).then(updated => { if (updated) setChar(updated); }).catch(() => {});
@@ -162,12 +187,8 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, add
         if (!char) return;
         const minRequired = minimumSoulMemoryForLevel(char.level);
         const buffered = Math.min(Math.floor(minRequired * 1.1), 4_294_967_295);
-        const updated = vm.CharacterViewModel.createFrom({...char, soulMemory: buffered});
-        setChar(updated);
-        SaveCharacter(charIndex, updated)
+        saveEditedFields(editForm({soulMemory: buffered}))
             .then(() => {
-                isDirty.current = false;
-                setCharacterDirty(false);
                 toast.success('Soul Memory corrected');
                 onNameChange?.();
                 onMutate();
@@ -238,7 +259,7 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, add
                         <div className="space-y-1.5">
                             <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-tight ml-1">Character Name</label>
                             <input type="text" value={char.name} maxLength={16}
-                                onChange={e => { isDirty.current = true; setCharacterDirty(true); setChar(vm.CharacterViewModel.createFrom({...char, name: e.target.value})); }}
+                                onChange={e => editForm({name: e.target.value})}
                                 className="w-full bg-muted/20 border border-border rounded-md px-3 py-2 text-xs focus:ring-1 focus:ring-primary/30 outline-none transition-all" />
                         </div>
                         <div className="space-y-1.5">
@@ -268,9 +289,7 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, add
                             <input type="number" min={0} max={3} value={char.talismanSlots || 0}
                                 onChange={e => {
                                     const v = Math.min(3, Math.max(0, parseInt(e.target.value) || 0));
-                                    isDirty.current = true;
-                                    setCharacterDirty(true);
-                                    setChar(vm.CharacterViewModel.createFrom({...char, talismanSlots: v}));
+                                    editForm({talismanSlots: v});
                                 }}
                                 className="w-full bg-muted/20 border border-border rounded-md px-3 py-2 text-xs font-mono focus:ring-1 focus:ring-primary/30 outline-none transition-all" />
                         </div>
@@ -281,9 +300,7 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, add
                             <input type="number" min={0} max={8} value={char.memoryStones || 0}
                                 onChange={e => {
                                     const v = Math.min(8, Math.max(0, parseInt(e.target.value) || 0));
-                                    isDirty.current = true;
-                                    setCharacterDirty(true);
-                                    setChar(vm.CharacterViewModel.createFrom({...char, memoryStones: v}));
+                                    editForm({memoryStones: v});
                                 }}
                                 className="w-full bg-muted/20 border border-border rounded-md px-3 py-2 text-xs font-mono focus:ring-1 focus:ring-primary/30 outline-none transition-all" />
                         </div>
@@ -297,9 +314,7 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, add
                             <input type="number" min={0} max={7} value={char.clearCount || 0}
                                 onChange={e => {
                                     const v = Math.min(7, Math.max(0, parseInt(e.target.value) || 0));
-                                    isDirty.current = true;
-                                    setCharacterDirty(true);
-                                    setChar(vm.CharacterViewModel.createFrom({...char, clearCount: v}));
+                                    editForm({clearCount: v});
                                 }}
                                 className="w-full bg-muted/20 border border-border rounded-md px-3 py-2 text-xs font-mono focus:ring-1 focus:ring-primary/30 outline-none transition-all" />
                         </div>
@@ -315,9 +330,7 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, add
                                         v = RUNES_LEGAL_MAX;
                                         toast.error(`Online Safety Mode: clamped to legal max ${RUNES_LEGAL_MAX.toLocaleString()}`);
                                     }
-                                    isDirty.current = true;
-                                    setCharacterDirty(true);
-                                    setChar(vm.CharacterViewModel.createFrom({...char, souls: v}));
+                                    editForm({souls: v});
                                 }}
                                 title={safetyMode.enabled ? `Online Safety Mode caps Runes at ${RUNES_LEGAL_MAX.toLocaleString()}` : undefined}
                                 className={

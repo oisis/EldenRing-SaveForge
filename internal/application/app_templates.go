@@ -497,12 +497,11 @@ func validateWeaponLevelOverride(o *WeaponLevelOverride) error {
 func applyTemplateItemsToWorkspace(snap *editor.InventoryWorkspaceSnapshot, items []templates.TemplateItem, container editor.ContainerKind, override *WeaponLevelOverride) ([]templates.ImportPreviewIssue, error) {
 	var warnings []templates.ImportPreviewIssue
 	for _, t := range items {
-		var targetPos int
+		list := &snap.InventoryItems
 		if container == editor.ContainerStorage {
-			targetPos = len(snap.StorageItems)
-		} else {
-			targetPos = len(snap.InventoryItems)
+			list = &snap.StorageItems
 		}
+		targetPos := len(*list)
 
 		spec := editor.AddItemSpec{
 			BaseItemID: t.BaseItemID,
@@ -512,47 +511,61 @@ func applyTemplateItemsToWorkspace(snap *editor.InventoryWorkspaceSnapshot, item
 			return warnings, fmt.Errorf("AddItem %q (baseItemID=0x%08X): %w", t.Name, t.BaseItemID, err)
 		}
 
-		var added *editor.EditableItem
-		if container == editor.ContainerStorage {
-			added = &snap.StorageItems[targetPos]
-		} else {
-			added = &snap.InventoryItems[targetPos]
-		}
-		if !added.IsWeapon {
-			continue
-		}
-
 		needsUpgrade := t.Upgrade > 0
 		needsInfusion := t.InfusionName != ""
 		needsAoW := t.AoWItemID != nil && *t.AoWItemID != 0
-		if needsUpgrade || needsInfusion || needsAoW {
-			patch := editor.WeaponPatch{}
-			if needsUpgrade {
-				patch.SetUpgrade = true
-				patch.Upgrade = t.Upgrade
+		// quantity > 1 adds one record per weapon copy; patch each of them.
+		for pos := targetPos; pos < len(*list); pos++ {
+			added := &(*list)[pos]
+			if !added.IsWeapon {
+				break
 			}
-			if needsInfusion {
-				patch.SetInfusionName = true
-				patch.InfusionName = t.InfusionName
+			setUpgrade := needsUpgrade
+			if needsUpgrade && added.MaxUpgrade == 0 {
+				setUpgrade = false
+				warnings = append(warnings, unupgradeableWeaponWarning(added, t.Upgrade, container))
 			}
-			if needsAoW {
-				patch.SetAoWItemID = true
-				patch.AoWItemID = *t.AoWItemID
+			if setUpgrade || needsInfusion || needsAoW {
+				patch := editor.WeaponPatch{}
+				if setUpgrade {
+					patch.SetUpgrade = true
+					patch.Upgrade = t.Upgrade
+				}
+				if needsInfusion {
+					patch.SetInfusionName = true
+					patch.InfusionName = t.InfusionName
+				}
+				if needsAoW {
+					patch.SetAoWItemID = true
+					patch.AoWItemID = *t.AoWItemID
+				}
+				if err := editor.UpdateWeapon(snap, added.UID, patch); err != nil {
+					return warnings, fmt.Errorf("UpdateWeapon %q (uid=%s): %w", t.Name, added.UID, err)
+				}
 			}
-			if err := editor.UpdateWeapon(snap, added.UID, patch); err != nil {
-				return warnings, fmt.Errorf("UpdateWeapon %q (uid=%s): %w", t.Name, added.UID, err)
-			}
-		}
 
-		if override.HasAny() {
-			w, err := applyWeaponLevelOverride(snap, added, override, container)
-			if err != nil {
-				return warnings, fmt.Errorf("WeaponLevelOverride %q (uid=%s): %w", t.Name, added.UID, err)
+			if override.HasAny() {
+				w, err := applyWeaponLevelOverride(snap, added, override, container)
+				if err != nil {
+					return warnings, fmt.Errorf("WeaponLevelOverride %q (uid=%s): %w", t.Name, added.UID, err)
+				}
+				warnings = append(warnings, w...)
 			}
-			warnings = append(warnings, w...)
 		}
 	}
 	return warnings, nil
+}
+
+// unupgradeableWeaponWarning reports a template level dropped because the weapon
+// has no upgrades (older templates can hold e.g. Meteorite Staff +25).
+func unupgradeableWeaponWarning(added *editor.EditableItem, level int, container editor.ContainerKind) templates.ImportPreviewIssue {
+	return templates.ImportPreviewIssue{
+		Severity:   "warning",
+		Code:       templates.IssueCodeWeaponUnupgradeable,
+		Message:    fmt.Sprintf("%s cannot be upgraded; level +%d from the template was ignored", added.Name, level),
+		Container:  string(container),
+		BaseItemID: added.BaseItemID,
+	}
 }
 
 // applyWeaponLevelOverride is the Phase 6b runtime override step. It

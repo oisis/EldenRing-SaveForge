@@ -186,7 +186,7 @@ Workspace path:
 
 Legacy core (`TransferToInventory`):
 - Lustro Inventory → Storage **bez** equipped guarda (przedmioty w Storage nigdy nie są założone).
-- Instance-move: dest empty slot → ten sam handle, oryginalna qty, nowy `Index` z `Inventory.NextAcquisitionSortId` (clamped powyżej `InvEquipReservedMax`).
+- Instance-move: dest empty slot → ten sam handle, oryginalna qty, nowy `Index` z `Inventory.NextAcquisitionSortId` (następny wolny bucket, parzysty, bo gracz już widział ten przedmiot).
 - Quantity-merge: cap = `MaxInventory` z DB.
 
 Workspace path:
@@ -246,10 +246,8 @@ Instance-move dla handle prefiksów `0x80`/`0x90`/`0xA0`/`0xC0`:
 GaItem pozostają bez zmian. `assignDestIndex` stosuje kontrakt kontenera
 docelowego:
 
-- Storage → Inventory używa tego samego stabilnego parzystościowo przydziału
-  nowego bucketu co nowe rekordy Inventory (`mark` parzysty,
-  `Index = mark + 1`, minimum `435`), więc przeniesiony przedmiot nie może
-  współdzielić bucketu `216` z natywnym `Index = 432`;
+- Storage → Inventory bierze następny wolny bucket z parzystym `Index`, tak jak
+  gra dla przedmiotu, który gracz już widział;
 - Inventory → Storage zachowuje niezależną politykę liczników Storage.
 
 ### Dest ma już ten sam handle — ścieżka rehandle (`materializeRehandledInstance`)

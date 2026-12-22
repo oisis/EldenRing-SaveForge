@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"testing"
 )
 
@@ -334,6 +335,8 @@ func TestRepairDuplicateInventoryIndices_UpdatesRawSlotData(t *testing.T) {
 		{GaItemHandle: 0xC0000001, Quantity: 1, Index: 900},
 		{GaItemHandle: 0xC0000002, Quantity: 1, Index: 900},
 	})
+	binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextAcqSortIdOff:], 451)
+	const acqBefore = uint32(451)
 	report, err := RepairDuplicateInventoryIndices(slot)
 	if err != nil {
 		t.Fatalf("repair: %v", err)
@@ -361,9 +364,15 @@ func TestRepairDuplicateInventoryIndices_UpdatesRawSlotData(t *testing.T) {
 	}
 	// Also verify counter raw-byte write-back.
 	rawAcq := binary.LittleEndian.Uint32(slot.Data[slot.Inventory.nextAcqSortIdOff:])
-	if rawAcq != slot.Inventory.NextAcquisitionSortId {
-		t.Errorf("raw NextAcquisitionSortId=%d != struct %d",
-			rawAcq, slot.Inventory.NextAcquisitionSortId)
+	var maxIndex uint32
+	for _, it := range append(slices.Clone(slot.Inventory.CommonItems), slot.Inventory.KeyItems...) {
+		if it.GaItemHandle != GaHandleEmpty && it.GaItemHandle != GaHandleInvalid {
+			maxIndex = max(maxIndex, it.Index)
+		}
+	}
+	// The save holds the next free bucket, never less than it already held.
+	if want := max(acqBefore, maxIndex/2+1); rawAcq != want {
+		t.Errorf("raw NextAcquisitionSortId=%d, want %d (highest Index %d, before %d)", rawAcq, want, maxIndex, acqBefore)
 	}
 }
 

@@ -280,6 +280,17 @@ describe('App post-load diagnostics modal', () => {
 
         await waitFor(() => expect(RecordDiagnosticPostLoadDiagnosticsModalShown).toHaveBeenCalledTimes(1));
     });
+
+    it('warns when the file was damaged before it was opened, even with nothing to repair', async () => {
+        vi.mocked(SelectAndOpenSave).mockResolvedValue('PC' as never);
+        vi.mocked(GetSaveInventoryIntegrityReport).mockResolvedValue({ clean: true, slots: [] } as never);
+        vi.mocked(RunDiagnosticsAllLoaded).mockResolvedValue({ canRepair: false, badChecksum: true, slots: [] } as never);
+
+        renderApp('safe');
+        fireEvent.click(screen.getByRole('button', { name: /Open Save File/i }));
+
+        await waitFor(() => expect(RecordDiagnosticPostLoadDiagnosticsModalShown).toHaveBeenCalledTimes(1));
+    });
 });
 
 describe('App unsupported-container handling', () => {

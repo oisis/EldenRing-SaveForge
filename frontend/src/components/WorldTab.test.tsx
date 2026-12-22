@@ -58,6 +58,7 @@ vi.mock('../state/safetyMode', () => ({
 
 import {
     GetGraces,
+    GetMapProgress,
     GetQuestNPCs,
     GetQuestProgress,
     SetGraceVisited,
@@ -248,5 +249,44 @@ describe('WorldTab Sites of Grace boss-arena skip', () => {
         fireEvent.click(screen.getAllByRole('button', { name: 'Unlock All' })[0]);
         await waitFor(() => expect(SetGraceVisited).toHaveBeenCalledWith(0, 2, true));
         expect(SetGraceVisited).toHaveBeenCalledWith(0, 1, true);
+    });
+});
+
+describe('WorldTab state across characters and refreshes', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.clear();
+        vi.mocked(GetQuestNPCs).mockResolvedValue(['Ranni']);
+        vi.mocked(GetQuestProgress).mockResolvedValue(mockQuestData);
+    });
+
+    it('reloads quest progress for the newly selected character', async () => {
+        const { rerender } = render(<WorldTab charIdx={0} />);
+        fireEvent.click(await screen.findByRole('button', { name: /^progress$/i }));
+        fireEvent.click(await screen.findByRole('button', { name: /npc quests/i }));
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Ranni' } });
+        await screen.findByText('Meet Ranni at Ranni Rise in Liurnia');
+
+        const other = { name: 'Ranni', steps: [{ description: 'Step of the other character', location: '', complete: true, flags: [] }] };
+        vi.mocked(GetQuestProgress).mockResolvedValue(other as unknown as db.QuestNPC);
+        rerender(<WorldTab charIdx={1} />);
+
+        expect(await screen.findByText('Step of the other character')).toBeInTheDocument();
+        expect(GetQuestProgress).toHaveBeenLastCalledWith(1, 'Ranni');
+        expect(screen.queryByText('Meet Ranni at Ranni Rise in Liurnia')).toBeNull();
+    });
+
+    it('normalises map system flags once, so an undo is not written over', async () => {
+        const disabled = () => Promise.resolve([{ id: 82001, name: 'Show Underground', category: 'system', area: 'System', enabled: false }] as unknown as db.MapEntry[]);
+        vi.mocked(GetMapProgress).mockImplementation(disabled);
+        const { rerender } = render(<WorldTab charIdx={0} saveDataRevision={0} />);
+        await waitFor(() => expect(SetMapFlag).toHaveBeenCalledWith(0, 82001, true));
+
+        rerender(<WorldTab charIdx={0} saveDataRevision={1} />);
+        await waitFor(() => expect(GetMapProgress).toHaveBeenCalledTimes(2));
+        expect(SetMapFlag).toHaveBeenCalledTimes(1);
+
+        rerender(<WorldTab charIdx={1} saveDataRevision={1} />);
+        await waitFor(() => expect(SetMapFlag).toHaveBeenCalledWith(1, 82001, true));
     });
 });

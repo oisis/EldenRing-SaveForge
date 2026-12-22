@@ -98,8 +98,8 @@ Po nagłówku — 11 × Slot Header Entry (po 0x20 bytes każdy) opisujących of
 
 Każdy slot posiada 16-bajtowy prefix z hashem MD5 obliczonym z danych slotu (0x280000 bytes).
 
-- **Przy odczycie**: gra sprawdza MD5 — niezgodność = save odrzucony
-- **Przy zapisie**: editor MUSI przeliczyć MD5 po modyfikacji danych slotu
+- **Przy odczycie**: gra sprawdza każde MD5, także to przed danymi regulation w UserData11. Jedna niezgodność wystarcza, żeby odrzuciła cały save. Save Forge wczytuje taki plik z ostrzeżeniem
+- **Przy zapisie**: edytor przelicza MD5 każdego slotu, UserData10 i UserData11
 - **PS4/PS5**: brak checksums — dane slotu zaczynają się bezpośrednio
 
 ### Algorytm przeliczania:

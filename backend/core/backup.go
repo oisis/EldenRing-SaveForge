@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"time"
 )
+
+const backupStampLayout = "20060102_150405"
 
 // CreateBackup creates a copy of the file at the given path.
 // The backup file is named: original_filename.YYYYMMDD_HHMMSS.bak
@@ -21,7 +24,7 @@ func CreateBackup(path string) (string, error) {
 	defer sourceFile.Close()
 
 	// Generate backup filename with timestamp
-	timestamp := time.Now().Format("20060102_150405")
+	timestamp := time.Now().Format(backupStampLayout)
 	backupPath := fmt.Sprintf("%s.%s.bak", path, timestamp)
 
 	destFile, err := os.Create(backupPath)
@@ -44,12 +47,13 @@ func CreateBackup(path string) (string, error) {
 	return backupPath, nil
 }
 
-// PruneBackups removes oldest timestamped backups for a given file, keeping at most max versions.
-// Backup filenames are expected to match the pattern: <path>.<YYYYMMDD_HHMMSS>.bak
+// PruneBackups removes the oldest automatic backups of a file, keeping at most max.
+// Only <path>.<YYYYMMDD_HHMMSS>.bak files without a .json sidecar count as
+// automatic: a sidecar marks a Save Manager backup, which is never removed.
+// The newest automatic backup is always kept.
 func PruneBackups(path string, max int) error {
 	dir := filepath.Dir(path)
-	base := filepath.Base(path)
-	prefix := base + "."
+	prefix := filepath.Base(path) + "."
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -59,11 +63,23 @@ func PruneBackups(path string, max int) error {
 	var backups []string
 	for _, e := range entries {
 		name := e.Name()
-		if !e.IsDir() && strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".bak") {
-			backups = append(backups, filepath.Join(dir, name))
+		if e.IsDir() || !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".bak") {
+			continue
 		}
+		stamp := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".bak")
+		if _, err := time.Parse(backupStampLayout, stamp); err != nil {
+			continue
+		}
+		backupPath := filepath.Join(dir, name)
+		if _, err := os.Stat(backupPath + ".json"); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		backups = append(backups, backupPath)
 	}
 
+	if max < 1 {
+		max = 1
+	}
 	if len(backups) <= max {
 		return nil
 	}

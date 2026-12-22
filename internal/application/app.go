@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -86,7 +87,9 @@ type App struct {
 	journal *DiagnosticJournal
 
 	// Duplicate-repair tokens bind an analysis to one loaded save and exact
-	// slot state. They are protected by saveMu + the relevant slotMu entry.
+	// slot state. The map and counter are shared by all characters, so
+	// gaItemDedupMu guards them; saveMu.Lock is enough to replace the map.
+	gaItemDedupMu     sync.Mutex
 	gaItemDedupTokens map[string]gaItemDedupToken
 	gaItemDedupNextID uint64
 	saveGeneration    uint64
@@ -259,6 +262,13 @@ func (a *App) logInfo(format string, args ...interface{}) {
 	runtime.EventsEmit(a.ctx, "app:log", "info", msg)
 }
 
+func (a *App) logWarning(format string, args ...interface{}) {
+	if a.ctx == nil {
+		return // headless / test: no Wails runtime context to log to
+	}
+	runtime.LogWarningf(a.ctx, format, args...)
+}
+
 func (a *App) logError(format string, args ...interface{}) {
 	if a.ctx == nil {
 		return // headless / test: no Wails runtime context to log or emit to
@@ -360,8 +370,7 @@ func (a *App) SaveCharacter(index int, charVM vm.CharacterViewModel) error {
 	a.pushUndoLocked(index)
 
 	// Atomic rollback point captured before any mutation: a failed container
-	// sync must not leave an increased pot/perfume without its required Key
-	// Items container.
+	// sync or memory stone write must not leave a partially applied save.
 	containerRollback := core.SnapshotSlot(&a.save.Slots[index])
 
 	// Plan the in-scope direct profile/attribute field changes and the Memory
@@ -391,14 +400,14 @@ func (a *App) SaveCharacter(index int, charVM vm.CharacterViewModel) error {
 		slot := &a.save.Slots[index]
 
 		// 1b. Keep pot/perfume containers in sync with the edited Inventory/Storage
-		// quantities (Character → Inventory → Save Changes). Roll the whole slot back
-		// if the container cannot be written.
+		// quantities (Character → Inventory → Save Changes).
 		if err := syncContainerKeyItems(slot); err != nil {
 			core.RestoreSlot(slot, containerRollback)
 			return characterStageSyncContainers, fmt.Errorf("SaveCharacter: sync containers: %w", err)
 		}
 
 		if err := a.applyMemoryStonesToSlot(slot, charVM.MemoryStones); err != nil {
+			core.RestoreSlot(slot, containerRollback)
 			return characterStageMemoryStones, err
 		}
 
@@ -1008,10 +1017,7 @@ func (a *App) addItemsToCharacter(charIdx int, itemIDs []uint32, upgrade25, upgr
 		if item.GaItemHandle == 0 || item.GaItemHandle == 0xFFFFFFFF {
 			continue
 		}
-		invID, mapped := slot.GaMap[item.GaItemHandle]
-		if !mapped || invID == 0 {
-			invID = db.HandleToItemID(item.GaItemHandle)
-		}
+		invID := slotItemID(slot, item.GaItemHandle)
 		if db.IsWondrousPhysick(invID) {
 			hasPhysick = true
 		}
@@ -1031,7 +1037,7 @@ func (a *App) addItemsToCharacter(charIdx int, itemIDs []uint32, upgrade25, upgr
 		if item.GaItemHandle == 0 || item.GaItemHandle == 0xFFFFFFFF {
 			continue
 		}
-		sID := db.HandleToItemID(item.GaItemHandle)
+		sID := slotItemID(slot, item.GaItemHandle)
 		_, sBaseID := db.GetItemDataFuzzy(sID)
 		existingStorageQty[sBaseID] += int(item.Quantity & 0x7FFFFFFF)
 		if fam, ok := db.FlaskFamilyBaseID(sID); ok {
@@ -1117,7 +1123,7 @@ func (a *App) addItemsToCharacter(charIdx int, itemIDs []uint32, upgrade25, upgr
 			skippedExisting = append(skippedExisting, SkippedAdd{ItemID: id})
 			continue
 		}
-		maxInventory, maxStorage := addItemCaps(itemData, useGameLimits)
+		maxInventory, maxStorage := addItemCapsForCycle(itemData, useGameLimits, slot.Player.ClearCount)
 		finalID := id
 		// Clamp the requested upgrade to the item's real MaxUpgrade so an add can
 		// never encode an out-of-range level (e.g. base+25 for a somber +10 weapon
@@ -1392,9 +1398,7 @@ func (a *App) addItemsToCharacter(charIdx int, itemIDs []uint32, upgrade25, upgr
 	// MUTATE: apply the plan to the real slot. Any executor failure restores the
 	// pre-mutation snapshot here; the executor itself owns no locking, undo,
 	// journal or rollback.
-	if err := applyItemAddMutationPlan(slot, plan, func(format string, args ...any) {
-		runtime.LogWarningf(a.ctx, format, args...)
-	}); err != nil {
+	if err := applyItemAddMutationPlan(slot, plan, a.logWarning); err != nil {
 		core.RestoreSlot(slot, snapshot)
 		if len(giPlans) > 0 || len(giInventoryHeaderPlans) > 0 || len(giFlagPlans) > 0 || len(giBolsteringPlans) > 0 || len(giTutorialPlans) > 0 || len(giContainerPlans) > 0 || len(giStorageHeaderPlans) > 0 {
 			finished := append(gameItemFinishedRecords(giPlans, slot), gameItemSideEffectFinishedRecords(giInventoryHeaderPlans, slot)...)
@@ -1471,9 +1475,7 @@ func setInventoryKeyItemQuantity(slot *core.SaveSlot, row int, qty uint32) error
 	if off < 4 || off+4 > len(slot.Data) {
 		return fmt.Errorf("setInventoryKeyItemQuantity: quantity offset %d out of bounds (data len %d)", off, len(slot.Data))
 	}
-	binary.LittleEndian.PutUint32(slot.Data[off:], qty)
-	slot.Inventory.KeyItems[row].Quantity = qty
-	return nil
+	return setHeldQuantity(slot, &slot.Inventory.KeyItems[row], off, qty)
 }
 
 func setInventoryCommonItemQuantity(slot *core.SaveSlot, row int, qty uint32) error {
@@ -1484,9 +1486,29 @@ func setInventoryCommonItemQuantity(slot *core.SaveSlot, row int, qty uint32) er
 	if off < 4 || off+4 > len(slot.Data) {
 		return fmt.Errorf("setInventoryCommonItemQuantity: quantity offset %d out of bounds (data len %d)", off, len(slot.Data))
 	}
+	return setHeldQuantity(slot, &slot.Inventory.CommonItems[row], off, qty)
+}
+
+// setHeldQuantity writes a held stack's quantity, whose field is at off. The
+// game re-indexes a stack that grows and leaves the index of one that shrinks.
+func setHeldQuantity(slot *core.SaveSlot, item *core.InventoryItem, off int, qty uint32) error {
+	grew := qty > item.Quantity
 	binary.LittleEndian.PutUint32(slot.Data[off:], qty)
-	slot.Inventory.CommonItems[row].Quantity = qty
-	return nil
+	item.Quantity = qty
+	if !grew {
+		return nil
+	}
+	return core.RefreshGrownStack(slot, false, item, off-4)
+}
+
+// slotItemID resolves a record handle to its item ID. GaMap wins (arrows and
+// Ashes of War have counter-allocated handles); goods and talismans without a
+// GaItem entry encode the ID in the handle.
+func slotItemID(slot *core.SaveSlot, handle uint32) uint32 {
+	if id, ok := slot.GaMap[handle]; ok && id != 0 {
+		return id
+	}
+	return db.HandleToItemID(handle)
 }
 
 // inventoryContainerQuantity returns the largest physical quantity for the
@@ -1557,12 +1579,6 @@ type containerSyncAction struct {
 // cannot set them otherwise. Actions are ordered by ascending item ID so the
 // plan (and the diagnostics built from it) is deterministic.
 func planContainerSync(slot *core.SaveSlot) []containerSyncAction {
-	itemID := func(h uint32) uint32 {
-		if id, ok := slot.GaMap[h]; ok && id != 0 {
-			return id
-		}
-		return db.HandleToItemID(h)
-	}
 	live := func(h uint32) bool { return h != core.GaHandleEmpty && h != core.GaHandleInvalid }
 
 	invByContainer := make(map[uint32]int)
@@ -1571,7 +1587,7 @@ func planContainerSync(slot *core.SaveSlot) []containerSyncAction {
 		if !live(it.GaItemHandle) {
 			continue
 		}
-		_, base := db.GetItemDataFuzzy(itemID(it.GaItemHandle))
+		_, base := db.GetItemDataFuzzy(slotItemID(slot, it.GaItemHandle))
 		if cID, ok := data.GetRequiredContainer(base); ok {
 			invByContainer[cID] += int(it.Quantity & 0x7FFFFFFF)
 		}
@@ -1580,7 +1596,7 @@ func planContainerSync(slot *core.SaveSlot) []containerSyncAction {
 		if !live(it.GaItemHandle) {
 			continue
 		}
-		_, base := db.GetItemDataFuzzy(itemID(it.GaItemHandle))
+		_, base := db.GetItemDataFuzzy(slotItemID(slot, it.GaItemHandle))
 		if cID, ok := data.GetRequiredContainer(base); ok {
 			storageContainers[cID] = true
 		}
@@ -1658,6 +1674,27 @@ func syncContainerKeyItems(slot *core.SaveSlot) error {
 
 // RemoveItemsFromCharacter removes items by handle from inventory, storage, or both.
 func (a *App) RemoveItemsFromCharacter(charIdx int, handles []uint32, fromInventory, fromStorage bool) error {
+	return a.removeFromCharacter(charIdx, handles, func(slot *core.SaveSlot) error {
+		return core.RemoveItemsFromSlot(slot, handles, fromInventory, fromStorage)
+	})
+}
+
+// RemoveItemRecordsFromCharacter removes exactly the referenced physical records,
+// so one copy of a handle shared by several records (talismans) can be removed.
+func (a *App) RemoveItemRecordsFromCharacter(charIdx int, records []core.InventoryRecordRef) error {
+	handles := make([]uint32, len(records))
+	for i, record := range records {
+		handles[i] = record.Handle
+	}
+	slices.Sort(handles)
+	return a.removeFromCharacter(charIdx, slices.Compact(handles), func(slot *core.SaveSlot) error {
+		return core.RemoveRecordsFromSlot(slot, records)
+	})
+}
+
+// removeFromCharacter runs one removal with undo, diagnostics and the event flag
+// cleanup for the removed handles.
+func (a *App) removeFromCharacter(charIdx int, handles []uint32, remove func(*core.SaveSlot) error) error {
 	a.saveMu.RLock()
 	defer a.saveMu.RUnlock()
 	if a.save == nil {
@@ -1672,25 +1709,7 @@ func (a *App) RemoveItemsFromCharacter(charIdx int, handles []uint32, fromInvent
 
 	slot := &a.save.Slots[charIdx]
 
-	// Pre-scan: collect item IDs with companion flags being removed.
-	companionRemovals := make(map[uint32]bool)
-	for _, handle := range handles {
-		if itemID, ok := slot.GaMap[handle]; ok {
-			if len(data.CompanionEventFlagsForItem(itemID)) > 0 {
-				companionRemovals[itemID] = true
-			}
-		}
-	}
-
-	// Count removals per bolstering material baseID to restore pickup flags.
-	bolsteringRemovals := make(map[uint32]int)
-	for _, handle := range handles {
-		if itemID, ok := slot.GaMap[handle]; ok {
-			if _, isBolstering := data.BolsteringPickupFlags[itemID]; isBolstering {
-				bolsteringRemovals[itemID]++
-			}
-		}
-	}
+	bolsteringRemovals, companionRemovals := removalFlagTargets(slot, handles)
 
 	// DIAGNOSTICS: in Debug Mode only, replay the same removals on a clone (same
 	// input order and fromInventory/fromStorage booleans, stopping on the first
@@ -1703,7 +1722,7 @@ func (a *App) RemoveItemsFromCharacter(charIdx int, handles []uint32, fromInvent
 	var giCleanupFlagPlans []gameItemSideEffectPlan
 	if a.journal.debugEnabled() {
 		clone := core.CloneSlot(slot)
-		cloneRemoveSucceeded := core.RemoveItemsFromSlot(clone, handles, fromInventory, fromStorage) == nil
+		cloneRemoveSucceeded := remove(clone) == nil
 		if cloneRemoveSucceeded {
 			applyRemoveItemFlagCleanup(clone, bolsteringRemovals, companionRemovals, nil)
 		}
@@ -1718,19 +1737,51 @@ func (a *App) RemoveItemsFromCharacter(charIdx int, handles []uint32, fromInvent
 		a.journalGameItemChangePlanned(actionGameItemsRemove, charIdx, records)
 	}
 
-	if err := core.RemoveItemsFromSlot(slot, handles, fromInventory, fromStorage); err != nil {
+	if err := remove(slot); err != nil {
 		a.journalGameItemsRemoveFinished(charIdx, characterChangeError, stageGameItemsRemoveItem, giPlans, giInvHeaderPlans, giStorageHeaderPlans, giCleanupFlagPlans, slot)
 		return err
 	}
 
 	applyRemoveItemFlagCleanup(slot, bolsteringRemovals, companionRemovals, func(itemID, flagID uint32, err error) {
-		runtime.LogWarningf(a.ctx, "clear companion flag %d for item 0x%08X: %v", flagID, itemID, err)
+		a.logWarning("clear companion flag %d for item 0x%08X: %v", flagID, itemID, err)
 	})
 
 	// SUCCESS: emit finished after all remove-side-effect code has run, re-reading
 	// the physical fields (untouched by the flag cleanup) from the real slot.
 	a.journalGameItemsRemoveFinished(charIdx, characterChangeSuccess, characterStageCompleted, giPlans, giInvHeaderPlans, giStorageHeaderPlans, giCleanupFlagPlans, slot)
 	return nil
+}
+
+// removalFlagTargets resolves, before the records are deleted, which event
+// flags their removal affects: the removed handles per bolstering material and
+// the items that carry companion flags.
+func removalFlagTargets(slot *core.SaveSlot, handles []uint32) (bolsteringRemovals map[uint32]int, companionRemovals map[uint32]bool) {
+	bolsteringRemovals = make(map[uint32]int)
+	companionRemovals = make(map[uint32]bool)
+	for _, handle := range handles {
+		itemID := slotItemID(slot, handle)
+		if _, ok := data.BolsteringPickupFlags[itemID]; ok {
+			bolsteringRemovals[itemID]++
+		}
+		if len(data.CompanionEventFlagsForItem(itemID)) > 0 {
+			companionRemovals[itemID] = true
+		}
+	}
+	return bolsteringRemovals, companionRemovals
+}
+
+// slotHoldsItem reports whether any Inventory, Key Items or Storage record of
+// the item is left in the slot.
+func slotHoldsItem(slot *core.SaveSlot, itemID uint32) bool {
+	for _, section := range [][]core.InventoryItem{slot.Inventory.CommonItems, slot.Inventory.KeyItems, slot.Storage.CommonItems} {
+		for _, item := range section {
+			if item.GaItemHandle != core.GaHandleEmpty && item.GaItemHandle != core.GaHandleInvalid &&
+				slotItemID(slot, item.GaItemHandle) == itemID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // applyRemoveItemFlagCleanup performs the existing post-remove Event Flags
@@ -1742,6 +1793,9 @@ func applyRemoveItemFlagCleanup(slot *core.SaveSlot, bolsteringRemovals map[uint
 	if len(bolsteringRemovals) > 0 && slot.EventFlagsOffset > 0 && slot.EventFlagsOffset < len(slot.Data) {
 		flags := slot.Data[slot.EventFlagsOffset:]
 		for itemID, qty := range bolsteringRemovals {
+			if slotHoldsItem(slot, itemID) {
+				continue
+			}
 			flagList := data.BolsteringPickupFlags[itemID]
 			sorted := make([]uint32, len(flagList))
 			copy(sorted, flagList)
@@ -1764,14 +1818,7 @@ func applyRemoveItemFlagCleanup(slot *core.SaveSlot, bolsteringRemovals map[uint
 	if len(companionRemovals) > 0 && slot.EventFlagsOffset > 0 && slot.EventFlagsOffset < len(slot.Data) {
 		eflags := slot.Data[slot.EventFlagsOffset:]
 		for itemID := range companionRemovals {
-			remaining := false
-			for _, g := range slot.GaItems {
-				if !g.IsEmpty() && g.ItemID == itemID {
-					remaining = true
-					break
-				}
-			}
-			if !remaining {
+			if !slotHoldsItem(slot, itemID) {
 				for _, f := range data.CompanionEventFlagsForItem(itemID) {
 					if err := db.SetEventFlag(eflags, f, false); err != nil && companionWarning != nil {
 						companionWarning(itemID, f, err)
@@ -1902,6 +1949,25 @@ func addItemCaps(item data.ItemData, useGameLimits bool) (inventory, storage uin
 	}
 	if item.GameMaxStorageKnown {
 		storage = item.GameMaxStorage
+	}
+	return inventory, storage
+}
+
+// addItemCapsForCycle applies the NG+ scaling of spec/34 on top of addItemCaps:
+// "scales_with_ng" items multiply the conservative cap by the game cycle. A
+// known game limit used by Full Chaos Mode is never scaled. Mirrors
+// effectiveCap in DatabaseTab.tsx.
+func addItemCapsForCycle(item data.ItemData, useGameLimits bool, clearCount uint32) (inventory, storage uint32) {
+	inventory, storage = addItemCaps(item, useGameLimits)
+	if !slices.Contains(item.Flags, "scales_with_ng") {
+		return inventory, storage
+	}
+	cycle := clearCount + 1
+	if !useGameLimits || !item.GameMaxInventoryKnown {
+		inventory *= cycle
+	}
+	if !useGameLimits || !item.GameMaxStorageKnown {
+		storage *= cycle
 	}
 	return inventory, storage
 }

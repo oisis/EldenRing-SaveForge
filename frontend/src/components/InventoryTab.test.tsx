@@ -9,6 +9,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
     GetCharacter: vi.fn(),
     SaveCharacter: vi.fn(),
     RemoveItemsFromCharacter: vi.fn(),
+    RemoveItemRecordsFromCharacter: vi.fn(),
     GetItemDetail: vi.fn(),
     StartInventoryEditSession: vi.fn(),
     DiscardInventoryEditSession: vi.fn(),
@@ -372,5 +373,53 @@ describe('InventoryTab (Equipment)', () => {
         await waitFor(() => expect(mocks.SaveInventoryWorkspaceChanges).toHaveBeenCalledWith('inventory-session'));
         expect(mocks.SaveCharacter).not.toHaveBeenCalled();
         await waitFor(() => expect(onMutate).toHaveBeenCalled());
+    });
+});
+
+describe('InventoryTab staged quantities', () => {
+    async function editFirstQuantity() {
+        fireEvent.change((await screen.findAllByRole('spinbutton'))[0], { target: { value: '7' } });
+        await screen.findByText('Save Changes');
+    }
+
+    it('drops staged quantity edits when the character changes', async () => {
+        const { rerender } = render(tabElement());
+        await editFirstQuantity();
+
+        rerender(tabElement({ charIndex: 1 }));
+
+        await waitFor(() => expect(screen.queryByText('Save Changes')).toBeNull());
+    });
+
+    it('keeps them on a refresh of the same character', async () => {
+        const { rerender } = render(tabElement());
+        await editFirstQuantity();
+
+        rerender(tabElement({ inventoryVersion: 1 }));
+
+        expect(await screen.findByText('Save Changes')).toBeInTheDocument();
+    });
+});
+
+describe('InventoryTab removal', () => {
+    it('removes only the selected copy of a talisman sharing its handle', async () => {
+        const copy = (row: number) => ({
+            ...owned(0x200003e8, 'Amber Medallion', '', 1), handle: 0xa00003e8,
+            category: 'Talisman', subCategory: 'talismans', recordMode: 'separate_instances',
+            container: 'inventory_common', row,
+        });
+        mocks.GetCharacter.mockResolvedValue({ inventory: [copy(3), copy(8)], storage: [] });
+        mocks.RemoveItemRecordsFromCharacter.mockResolvedValue(undefined);
+        const { container } = render(tabElement({ category: 'talismans' }));
+        fireEvent.click(screen.getByTitle('Grid view'));
+        await screen.findAllByText('Amber Medallion');
+
+        fireEvent.click(container.querySelectorAll('button.absolute.top-2.left-2')[1]);
+        fireEvent.click(screen.getByRole('button', { name: 'Remove (1)' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Inventory only' }));
+
+        await waitFor(() => expect(mocks.RemoveItemRecordsFromCharacter).toHaveBeenCalledWith(
+            0, [{ container: 'inventory_common', row: 8, handle: 0xa00003e8 }]));
+        expect(mocks.RemoveItemsFromCharacter).not.toHaveBeenCalled();
     });
 });

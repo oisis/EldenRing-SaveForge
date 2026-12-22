@@ -1,0 +1,415 @@
+package core
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math/bits"
+)
+
+// Block-level reader for the ZSTD frame of regulation.bin (RFC 8878). It decodes
+// only what replacing a block needs: how many bytes each block produces and the
+// repeat-offset history it leaves to the next one. Literals are never decoded.
+
+type zstdBlock struct {
+	streamStart, streamEnd int
+	btype                  int // 0=Raw, 1=RLE, 2=Compressed
+	last                   bool
+	outStart, outEnd       int       // range of the decompressed data
+	history                [3]uint32 // repeat offsets after this block
+}
+
+type fseEntry struct {
+	symbol   uint8
+	nbBits   uint8
+	baseline uint16
+}
+
+type fseTable struct {
+	log     int
+	entries []fseEntry
+}
+
+var (
+	zstdLLBase = [36]uint32{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536}
+	zstdLLBits = [36]uint8{16: 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	zstdMLBase = [53]uint32{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539}
+	zstdMLBits = [53]uint8{32: 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+
+	zstdLLDefault = mustFSETable(6, []int16{4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1})
+	zstdMLDefault = mustFSETable(6, []int16{1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1})
+	zstdOFDefault = mustFSETable(5, []int16{1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1})
+)
+
+func mustFSETable(log int, norm []int16) *fseTable {
+	t, err := buildFSETable(log, norm)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+// buildFSETable expands normalized counts into a decoding table (RFC 8878 4.1.1).
+func buildFSETable(log int, norm []int16) (*fseTable, error) {
+	size := 1 << log
+	entries := make([]fseEntry, size)
+	next := make([]uint16, len(norm))
+	high := size - 1
+	for s, n := range norm {
+		if n == -1 {
+			entries[high].symbol = uint8(s)
+			high--
+			next[s] = 1
+		} else {
+			next[s] = uint16(n)
+		}
+	}
+	pos, step := 0, size>>1+size>>3+3
+	for s, n := range norm {
+		for range max(n, 0) {
+			entries[pos].symbol = uint8(s)
+			for pos = (pos + step) & (size - 1); pos > high; {
+				pos = (pos + step) & (size - 1)
+			}
+		}
+	}
+	if pos != 0 {
+		return nil, fmt.Errorf("corrupt FSE distribution")
+	}
+	for i := range entries {
+		x := next[entries[i].symbol]
+		next[entries[i].symbol]++
+		nb := log - (bits.Len16(x) - 1)
+		entries[i].nbBits = uint8(nb)
+		entries[i].baseline = x<<nb - uint16(size)
+	}
+	return &fseTable{log, entries}, nil
+}
+
+// readFSETable parses an FSE table description and returns the bytes it took.
+func readFSETable(data []byte, maxLog, maxSymbols int) (*fseTable, int, error) {
+	bitPos := 0
+	peek := func(n int) int {
+		v := 0
+		for i := range n {
+			if p := bitPos + i; p>>3 < len(data) {
+				v |= int(data[p>>3]>>(p&7)&1) << i
+			}
+		}
+		return v
+	}
+	log := peek(4) + 5
+	bitPos = 4
+	if log > maxLog {
+		return nil, 0, fmt.Errorf("FSE accuracy log %d exceeds %d", log, maxLog)
+	}
+	var norm []int16
+	remaining := 1 << log
+	for remaining > 0 && len(norm) < maxSymbols {
+		nb := bits.Len(uint(remaining + 1))
+		value := peek(nb)
+		lower := 1<<(nb-1) - 1
+		threshold := 1<<nb - 1 - (remaining + 1)
+		if value&lower < threshold {
+			bitPos += nb - 1
+			value &= lower
+		} else {
+			bitPos += nb
+			if value > lower {
+				value -= threshold
+			}
+		}
+		count := value - 1
+		norm = append(norm, int16(count))
+		remaining -= max(count, -count)
+		if count == 0 {
+			for {
+				repeat := peek(2)
+				bitPos += 2
+				for range repeat {
+					norm = append(norm, 0)
+				}
+				if repeat != 3 {
+					break
+				}
+			}
+		}
+	}
+	used := (bitPos + 7) >> 3
+	if remaining != 0 || len(norm) > maxSymbols || used > len(data) {
+		return nil, 0, fmt.Errorf("corrupt FSE table description")
+	}
+	t, err := buildFSETable(log, norm)
+	return t, used, err
+}
+
+// reverseBits reads a ZSTD bitstream from its end towards its start.
+type reverseBits struct {
+	data []byte
+	pos  int // bits left
+}
+
+func (r *reverseBits) read(n uint8) uint32 {
+	var v uint32
+	for range n {
+		r.pos--
+		v <<= 1
+		if r.pos >= 0 {
+			v |= uint32(r.data[r.pos>>3]>>(r.pos&7)) & 1
+		}
+	}
+	return v
+}
+
+// zstdState is what one compressed block hands over to the next.
+type zstdState struct {
+	history    [3]uint32
+	ll, of, ml *fseTable
+}
+
+// walkZSTDBlocks parses the frame header and up to maxBlocks blocks, with the
+// output range and the repeat-offset history of each.
+func walkZSTDBlocks(stream []byte, maxBlocks int) ([]zstdBlock, error) {
+	if len(stream) < 6 {
+		return nil, fmt.Errorf("ZSTD stream too short (%d bytes)", len(stream))
+	}
+	if stream[0] != 0x28 || stream[1] != 0xB5 || stream[2] != 0x2F || stream[3] != 0xFD {
+		return nil, fmt.Errorf("invalid ZSTD magic: %X", stream[:4])
+	}
+
+	fhd := stream[4]
+	singleSeg := (fhd>>5)&1 != 0
+	fcsFlag := int((fhd >> 6) & 3)
+	pos := 5 + [4]int{0, 1, 2, 4}[fhd&3]
+	if !singleSeg {
+		pos++ // window descriptor byte
+	}
+	if singleSeg && fcsFlag == 0 {
+		pos++ // 1-byte content size
+	} else {
+		pos += [4]int{0, 2, 4, 8}[fcsFlag]
+	}
+
+	state := zstdState{history: [3]uint32{1, 4, 8}}
+	var blocks []zstdBlock
+	out := 0
+	for pos+3 <= len(stream) && len(blocks) < maxBlocks {
+		hdr := int(stream[pos]) | int(stream[pos+1])<<8 | int(stream[pos+2])<<16
+		b := zstdBlock{streamStart: pos, btype: hdr >> 1 & 3, last: hdr&1 != 0, outStart: out}
+		size := hdr >> 3
+		b.streamEnd = pos + 3 + size
+		if b.btype == 1 { // RLE: one byte, repeated size times
+			b.streamEnd = pos + 4
+		}
+		if b.btype == 3 || b.streamEnd > len(stream) {
+			return nil, fmt.Errorf("invalid ZSTD block at stream offset %d", pos)
+		}
+		produced := size
+		if b.btype == 2 {
+			var err error
+			if produced, err = state.readBlock(stream[pos+3 : b.streamEnd]); err != nil {
+				return nil, fmt.Errorf("ZSTD block %d: %w", len(blocks), err)
+			}
+		}
+		out += produced
+		pos = b.streamEnd
+		b.outEnd, b.history = out, state.history
+		blocks = append(blocks, b)
+		if b.last {
+			break
+		}
+	}
+	return blocks, nil
+}
+
+// readBlock advances the state over one compressed block and returns the number
+// of bytes the block produces.
+func (st *zstdState) readBlock(data []byte) (int, error) {
+	errCorrupt := fmt.Errorf("corrupt compressed block")
+	if len(data) < 2 {
+		return 0, errCorrupt
+	}
+	var header [8]byte
+	copy(header[:], data)
+	h := binary.LittleEndian.Uint64(header[:])
+	sizeFormat := h >> 2 & 3
+	var literals, skip int
+	switch litType := h & 3; litType {
+	case 0, 1: // raw, RLE
+		switch sizeFormat {
+		case 1:
+			literals, skip = int(h>>4&0xFFF), 2
+		case 3:
+			literals, skip = int(h>>4&0xFFFFF), 3
+		default:
+			literals, skip = int(h>>3&0x1F), 1
+		}
+		if litType == 0 {
+			skip += literals
+		} else {
+			skip++
+		}
+	default: // Huffman-coded, with or without its own tree
+		width, headerSize := [4]uint{10, 10, 14, 18}[sizeFormat], [4]int{3, 3, 4, 5}[sizeFormat]
+		mask := uint64(1)<<width - 1
+		literals, skip = int(h>>4&mask), headerSize+int(h>>(4+width)&mask)
+	}
+	if skip >= len(data) {
+		return 0, errCorrupt
+	}
+	data = data[skip:]
+
+	sequences, used := int(data[0]), 1
+	if sequences == 0 {
+		return literals, nil
+	}
+	if len(data) < 4 {
+		return 0, errCorrupt
+	}
+	if sequences == 255 {
+		sequences, used = int(binary.LittleEndian.Uint16(data[1:]))+0x7F00, 3
+	} else if sequences > 127 {
+		sequences, used = (sequences-128)<<8+int(data[1]), 2
+	}
+	modes := data[used]
+	data = data[used+1:]
+	for _, t := range []struct {
+		table              **fseTable
+		mode               byte
+		defaults           *fseTable
+		maxLog, maxSymbols int
+	}{
+		{&st.ll, modes >> 6, zstdLLDefault, 9, 36},
+		{&st.of, modes >> 4 & 3, zstdOFDefault, 8, 32},
+		{&st.ml, modes >> 2 & 3, zstdMLDefault, 9, 53},
+	} {
+		switch t.mode {
+		case 0:
+			*t.table = t.defaults
+		case 1:
+			if len(data) == 0 || int(data[0]) >= t.maxSymbols {
+				return 0, errCorrupt
+			}
+			*t.table = &fseTable{0, []fseEntry{{symbol: data[0]}}}
+			data = data[1:]
+		case 2:
+			table, n, err := readFSETable(data, t.maxLog, t.maxSymbols)
+			if err != nil {
+				return 0, err
+			}
+			*t.table, data = table, data[n:]
+		default:
+			if *t.table == nil {
+				return 0, errCorrupt
+			}
+		}
+	}
+
+	if len(data) == 0 || data[len(data)-1] == 0 {
+		return 0, errCorrupt
+	}
+	r := reverseBits{data, (len(data)-1)*8 + bits.Len8(data[len(data)-1]) - 1}
+	ll, of, ml := r.read(uint8(st.ll.log)), r.read(uint8(st.of.log)), r.read(uint8(st.ml.log))
+	produced := literals
+	for i := range sequences {
+		le, oe, me := st.ll.entries[ll], st.of.entries[of], st.ml.entries[ml]
+		offsetValue := uint32(1)<<oe.symbol + r.read(oe.symbol)
+		produced += int(zstdMLBase[me.symbol] + r.read(zstdMLBits[me.symbol]))
+		literalLength := zstdLLBase[le.symbol] + r.read(zstdLLBits[le.symbol])
+		st.history = nextZSTDHistory(st.history, offsetValue, literalLength)
+		if i < sequences-1 {
+			ll = uint32(le.baseline) + r.read(le.nbBits)
+			ml = uint32(me.baseline) + r.read(me.nbBits)
+			of = uint32(oe.baseline) + r.read(oe.nbBits)
+		}
+	}
+	if r.pos != 0 {
+		return 0, errCorrupt
+	}
+	return produced, nil
+}
+
+// nextZSTDHistory applies one sequence to the repeat offsets (RFC 8878 3.1.1.5).
+func nextZSTDHistory(h [3]uint32, offsetValue, literalLength uint32) [3]uint32 {
+	if offsetValue > 3 {
+		return [3]uint32{offsetValue - 3, h[0], h[1]}
+	}
+	if literalLength == 0 {
+		offsetValue++
+	}
+	switch offsetValue {
+	case 1:
+		return h
+	case 2:
+		return [3]uint32{h[1], h[0], h[2]}
+	case 3:
+		return [3]uint32{h[2], h[0], h[1]}
+	default: // literal length 0 and offset value 3: the most recent offset minus one
+		return [3]uint32{h[0] - 1, h[0], h[1]}
+	}
+}
+
+// appendRawZSTDBlocks stores data uncompressed.
+func appendRawZSTDBlocks(dst, data []byte) []byte {
+	for len(data) > 0 {
+		n := min(len(data), zstdDecompBlockSize)
+		dst = append(dst, makeRawBlockHeader(n, false)...)
+		dst = append(dst, data[:n]...)
+		data = data[n:]
+	}
+	return dst
+}
+
+// appendRawZSTDBlocksWithHistory stores out[start:end] uncompressed, except for
+// up to three 3-byte matches whose only purpose is to leave the repeat-offset
+// history at want. Raw blocks do not touch the history, while the blocks that
+// follow were compressed against the one the replaced block had left.
+// It reports false when the data holds no suitable matches.
+func appendRawZSTDBlocksWithHistory(dst, out []byte, start, end int, have, want [3]uint32) ([]byte, bool) {
+	const matchLength = 3
+	missing := 0
+	for ; missing < 3; missing++ {
+		h := have
+		for i := missing - 1; i >= 0; i-- {
+			h = [3]uint32{want[i], h[0], h[1]}
+		}
+		if h == want {
+			break
+		}
+	}
+	for i := missing - 1; i >= 0; i-- {
+		offset, at := int(want[i]), start
+		for at+matchLength <= end && (at < offset || string(out[at:at+matchLength]) != string(out[at-offset:at-offset+matchLength])) {
+			at++
+		}
+		if offset == 0 || at+matchLength > end {
+			return nil, false
+		}
+		dst = appendRawZSTDBlocks(dst, out[start:at])
+		dst = append(dst, zstdMatchBlock(want[i])...)
+		start = at + matchLength
+	}
+	return appendRawZSTDBlocks(dst, out[start:end]), true
+}
+
+// zstdMatchBlock encodes a compressed block without literals and with a single
+// 3-byte match at the given offset. All three symbol tables use RLE mode, so
+// the bitstream holds only the extra bits of the offset and the end marker.
+func zstdMatchBlock(offset uint32) []byte {
+	value := offset + 3
+	code := bits.Len32(value) - 1
+	body := []byte{
+		0x00,               // raw literals, size 0
+		0x01,               // one sequence
+		1<<6 | 1<<4 | 1<<2, // RLE mode for all tables
+		0x00,               // literal length code 0: no literals
+		byte(code),
+		0x00, // match length code 0: 3 bytes
+	}
+	// The end marker sits right above the extra bits, exactly where the leading
+	// bit of value is.
+	for v := value; v > 0; v >>= 8 {
+		body = append(body, byte(v))
+	}
+	hdr := uint32(len(body))<<3 | 2<<1
+	return append([]byte{byte(hdr), byte(hdr >> 8), byte(hdr >> 16)}, body...)
+}

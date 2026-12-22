@@ -43,7 +43,7 @@ What the chapter does **NOT** do:
 | Topic | Files / functions | Note |
 |---|---|---|
 | `InventoryItem.Index` field | `backend/core/structures.go:118-122` | u32 at offset `+8` in the 12 B inventory/storage record |
-| Reserved equipment range | `backend/core/offset_defs.go:341` (`InvEquipReservedMax = 432`) | acquisition values ≤ 432 reserved for equipment slots |
+| Reorder floor | `backend/core/offset_defs.go` (`InvEquipReservedMax = 432`) | reorder and repair write indices above 432; an editor choice, the game has no reserved range |
 | Legacy Inventory reorder | `app_inventory_order.go:255-417` (`ReorderInventory`) | stride-2 + bucket-collision guard, `pushUndo` before mutation |
 | Legacy Storage reorder | `app_inventory_order.go:439-...` (`ReorderStorage`) | mirror of Inventory, uses `slot.Storage.NextAcquisitionSortId` |
 | Workspace save (newer) | `backend/editor/save.go::writeContainerLayout` (lines 518-..., `baseAcq` at line 566) | stride-2 with `reservedAcq` skip-over for passthrough records (pre-existing acquisition values must not collide with the new base) |
@@ -84,8 +84,8 @@ Consequences:
 
 - The field is **per-record** — every inventory/storage slot holds its own value.
 - In a sort mode **other than Acquisition Order** (Weight, Type, Attack Power, Alphabetical) the game computes the sort key at runtime from `regulation.bin` (`EquipParamWeapon.sortGroupId/sortId/...` parameters); a change to `Index` in the save is invisible to them.
-- Values ≤ `InvEquipReservedMax = 432` are **reserved for equipment-equivalent slots** (`backend/core/offset_defs.go:341`); reorder MUST use `Index > 432`.
-- Values `>= 10000` cause a **game crash on load** (sentinel v1 discovery — see below). The algorithm starts at `NextAcquisitionSortId` (typically 500–2000 for a long-running save), so in practice it does not approach that limit.
+- Reorder and repair use `Index > 432` (`InvEquipReservedMax`). Added and moved items take the next free bucket, as in the game, so on a new character they stay below 432.
+- Sentinel v1 crashed the game with indices 10000 to 10012. The values alone are not the cause: game 1.17.2 loads indices 12001 and 12003 when `NextAcquisitionSortId` matches them.
 
 ### Validation boundary for existing native data
 
@@ -102,8 +102,8 @@ The canonical collision policy for existing Inventory records is therefore:
 - a bucket containing any `Index > 432`: all members collide on `Index >> 1`.
   This includes the boundary pair `432/433`, which shares bucket `216`.
 
-Fresh editor-generated and repaired indices remain strictly above 432 and use
-the stride-2 model. Exact low-range duplicates are still reported and repaired
+Reordered and repaired indices remain strictly above 432 and use the stride-2
+model. Exact low-range duplicates are still reported and repaired
 to a fresh high-range bucket. This boundary is implemented once in
 `backend/core/acquisition_index.go::InventoryIndexCollisionSet` and shared by
 the pre-flight scanner, Repair Issues, duplicate repair, and the integrity

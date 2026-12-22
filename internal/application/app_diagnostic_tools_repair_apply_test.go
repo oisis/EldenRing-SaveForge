@@ -292,7 +292,7 @@ func TestToolsRepairApply_PartialBatchLifecycle(t *testing.T) {
 		giHex(0xA00017B6), giHex(core.GaHandleEmpty), giHex(post.Inventory.CommonItems[1].GaItemHandle),
 		characterChangeError, stageToolsApplyRepairsLoaded)
 	assertToolsApplyPhases(t, records, 0, "inventory_common_row_1_index",
-		"600", "1", strconv.Itoa(int(post.Inventory.CommonItems[1].Index)),
+		"600", "0", strconv.Itoa(int(post.Inventory.CommonItems[1].Index)),
 		characterChangeError, stageToolsApplyRepairsLoaded)
 	assertToolsApplyPhases(t, records, 0, "inventory_common_header_count",
 		"2", "1", "1", characterChangeError, stageToolsApplyRepairsLoaded)

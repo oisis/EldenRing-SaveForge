@@ -335,9 +335,9 @@ const (
 	DlcEntryFlagByte = 1                                    // byte index within DLC section for SotE entry flag
 )
 
-// InvEquipReservedMax is a conservative lower bound for SaveForge-generated
-// fresh indices. New records written by the editor should stay above this floor
-// and above existing indices to avoid collisions with game-managed entries.
+// InvEquipReservedMax is the lower bound for indices assigned by a reorder or by
+// the duplicate-index repair. Added and moved items do not use it: they take the
+// next free bucket, as in the game, which has no reserved range.
 //
 // This is not a validation rule for existing records: genuine saves can contain
 // game-created inventory/storage records with Index <= InvEquipReservedMax.

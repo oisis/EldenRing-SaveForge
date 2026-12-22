@@ -16,6 +16,7 @@ type Mode =
 interface Props {
     initialReport: main.DiagnosticsReport;
     onClose: () => void;
+    onRepaired?: () => void;
 }
 
 const severityColor: Record<string, string> = {
@@ -49,7 +50,7 @@ const BtnPrimary = ({onClick, disabled, children}: {onClick: () => void; disable
     </button>
 );
 
-export function DiagnosticsModal({initialReport, onClose}: Props) {
+export function DiagnosticsModal({initialReport, onClose, onRepaired}: Props) {
     const [mode, setMode] = useState<Mode>({step: 'report'});
     const [error, setError] = useState<string | null>(null);
 
@@ -65,6 +66,7 @@ export function DiagnosticsModal({initialReport, onClose}: Props) {
         try {
             const repairReport = await RepairAllLoadedSlots();
             setMode({step: 'repair-report', repairReport});
+            onRepaired?.();
         } catch (e) {
             setError(String(e));
             setMode({step: 'report'});
@@ -180,7 +182,7 @@ export function DiagnosticsModal({initialReport, onClose}: Props) {
                                         return slotIssues.length > 0 ? (
                                             <div key={slot.slotIndex} className="mb-3">
                                                 <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground mb-1.5">
-                                                    Slot {slot.slotIndex + 1} — {slot.charName || '(unnamed)'}
+                                                    {slot.slotIndex < 0 ? slot.charName : `Slot ${slot.slotIndex + 1} — ${slot.charName || '(unnamed)'}`}
                                                 </p>
                                                 <div className="space-y-1">
                                                     {slotIssues.map((iss, idx) => (

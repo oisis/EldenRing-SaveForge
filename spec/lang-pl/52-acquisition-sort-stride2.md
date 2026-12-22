@@ -43,7 +43,7 @@ Co rozdział **NIE** robi:
 | Temat | Pliki / funkcje | Notatka |
 |---|---|---|
 | Pole `InventoryItem.Index` | `backend/core/structures.go:118-122` | u32 na offset `+8` w 12 B rekordzie inventory/storage |
-| Reserved equipment range | `backend/core/offset_defs.go:341` (`InvEquipReservedMax = 432`) | acquisition values ≤ 432 zarezerwowane dla equipment slots |
+| Dolna granica reorderu | `backend/core/offset_defs.go` (`InvEquipReservedMax = 432`) | reorder i naprawa zapisują indeksy powyżej 432; decyzja edytora, gra nie ma zarezerwowanego zakresu |
 | Legacy Inventory reorder | `app_inventory_order.go:255-417` (`ReorderInventory`) | stride-2 + bucket-collision guard, `pushUndo` przed mutacją |
 | Legacy Storage reorder | `app_inventory_order.go:439-...` (`ReorderStorage`) | mirror Inventory, używa `slot.Storage.NextAcquisitionSortId` |
 | Workspace save (newer) | `backend/editor/save.go::writeContainerLayout` (linie 518-..., `baseAcq` w linii 566) | stride-2 z `reservedAcq` skip-over dla passthrough records (pre-existing acquisition values nie mogą się zderzyć z nową bazą) |
@@ -84,8 +84,8 @@ Konsekwencje:
 
 - Pole jest **per-rekord** — każdy slot inventory/storage trzyma własną wartość.
 - W trybie sort **innym niż Acquisition Order** (Weight, Type, Attack Power, Alphabetical) gra liczy klucz sort runtime z `regulation.bin` (parametry `EquipParamWeapon.sortGroupId/sortId/...`); zmiana `Index` w save jest dla nich niewidoczna.
-- Wartości ≤ `InvEquipReservedMax = 432` są **zarezerwowane dla równich slotów** (`backend/core/offset_defs.go:341`); reorder MUSI używać `Index > 432`.
-- Wartości `>= 10000` powodują **crash gry przy load** (sentinel v1 discovery — zob. niżej). Algorytm zaczyna od `NextAcquisitionSortId` (typowo 500–2000 dla long-running save), więc w praktyce nie zbliża się do tego limitu.
+- Reorder i naprawa używają `Index > 432` (`InvEquipReservedMax`). Dodane i przeniesione przedmioty biorą następny wolny bucket, tak jak w grze, więc u nowej postaci zostają poniżej 432.
+- Sentinel v1 wywalił grę przy indeksach od 10000 do 10012. Same wartości nie są przyczyną: gra 1.17.2 wczytuje indeksy 12001 i 12003, gdy zgadza się z nimi `NextAcquisitionSortId`.
 
 ### Granica walidacji istniejących danych natywnych
 
@@ -102,7 +102,7 @@ Kanoniczna polityka kolizji dla istniejących rekordów Inventory:
 - bucket zawierający dowolny `Index > 432`: wszystkie rekordy kolidują po
   `Index >> 1`. Dotyczy to także pary granicznej `432/433` w bucketcie `216`.
 
-Nowe indeksy generowane przez edytor i naprawę pozostają powyżej 432 i używają
+Indeksy zapisywane przez reorder i naprawę pozostają powyżej 432 i używają
 stride-2. Dokładne duplikaty niskich indeksów nadal są raportowane i przenoszone
 do świeżego wysokiego bucketu. Jedynym źródłem tej reguły jest
 `backend/core/acquisition_index.go::InventoryIndexCollisionSet`, używany przez

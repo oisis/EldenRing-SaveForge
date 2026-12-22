@@ -324,13 +324,14 @@ dla kontrastujących reguł po stronie Inventory.
   ten rozdział podaje wyłącznie wartości counterów, które ten kontekst
   zachowuje.
 
-**Zachowanie counterów już zapopulowanego Storage nie jest ustanowione przez
-T310/T330/T352.** Aktualny `default` branch writer'a (w switchu counterów
-Storage w `addToInventory`) — który zostawia `NextEquipIndex` nietknięty i
-zwiększa `NextAcquisitionSortId` jako high-water mark — to istniejący
-fallback, niemodyfikowany przez ten dowód. **Nie** jest tu stwierdzany jako
-zweryfikowany kontrakt native-save; zmiana go wymagałaby osobnego dowodu
-native-save i testu regresyjnego.
+**Storage, w którym są już rekordy**, stosuje te same reguły co ekwipunek
+(gra 1.17.2), z bazą 128 dla `NextEquipIndex`:
+
+- nowy rekord dostaje `Index = 2 * NextAcquisitionSortId`, zawsze parzysty,
+  a licznik rośnie o jeden; rosnący stack też bierze następny bucket;
+- rekord powyżej najwyższego wiersza podnosi `NextEquipIndex` do `128 + wiersz`,
+  wypełnienie luki go nie zmienia, a opróżnienie wiersza, na który wskazuje,
+  obniża go o dokładnie jeden. Po wyjęciu jedynego przedmiotu zostaje 127.
 
 ---
 

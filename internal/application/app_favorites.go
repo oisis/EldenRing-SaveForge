@@ -197,6 +197,8 @@ func (a *App) ApplyMirrorFavoriteToCharacter(charIndex, mirrorSlotIndex int) err
 	} else {
 		slot.Player.Gender = 0 // female
 	}
+	// A later slot rebuild re-reads Player from slot.Data.
+	slot.SyncPlayerToData()
 
 	a.journalCharacterChangeFinished(actionApplyMirrorFavorite, charIndex, characterChangeSuccess, characterStageCompleted, appearanceFinishedRecords(plans, slot, fd))
 	return nil

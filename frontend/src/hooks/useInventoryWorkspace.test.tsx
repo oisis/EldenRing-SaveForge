@@ -465,3 +465,21 @@ describe('useInventoryWorkspace', () => {
         });
     });
 });
+
+describe('useInventoryWorkspace — lost session on save', () => {
+    it('fails and keeps the staged snapshot instead of saving a fresh session', async () => {
+        mocks.StartInventoryEditSession.mockResolvedValue(makeSnapshot({ dirty: true }));
+        mocks.SaveInventoryWorkspaceChanges.mockRejectedValue('edit session ses-1 not found');
+        const { result } = renderHook(() => useInventoryWorkspace());
+        await act(async () => { await result.current.start(0); });
+        mocks.StartInventoryEditSession.mockClear();
+
+        let saved: unknown;
+        await act(async () => { saved = await result.current.save(); });
+
+        expect(saved).toBeNull();
+        expect(mocks.StartInventoryEditSession).not.toHaveBeenCalled();
+        expect(result.current.dirty).toBe(true);
+        expect(result.current.lastError).toContain('these changes were not saved');
+    });
+});

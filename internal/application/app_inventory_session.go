@@ -497,6 +497,12 @@ func (a *App) SaveInventoryWorkspaceChanges(sessionID string) (editor.InventoryW
 	a.slotMu[sess.CharacterIndex].Lock()
 	defer a.slotMu[sess.CharacterIndex].Unlock()
 
+	// The workspace is a copy of the slot taken at Start: committing it over a
+	// slot that changed since would silently revert that change.
+	if sess.BaseRevision != editor.ComputeBaseRevision(slot) {
+		return editor.InventoryWorkspaceSnapshot{}, fmt.Errorf("the inventory of character slot %d changed since this edit session started; nothing was saved, reload the inventory and repeat the edits", sess.CharacterIndex+1)
+	}
+
 	// Atomic snapshot for partial-mutation rollback. Separate from
 	// pushUndo (user-facing) so a mid-save failure doesn't bloat the
 	// undo stack with a half-mutated state.

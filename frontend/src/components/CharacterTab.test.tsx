@@ -322,3 +322,51 @@ describe('CharacterTab — Set owned weapon levels', () => {
         await waitFor(() => expect(onMutate).toHaveBeenCalled());
     });
 });
+
+describe('CharacterTab — staged edits', () => {
+    function tab(props: { refreshKey?: number; saveLoadKey?: number } = {}) {
+        return (
+            <CharacterTab charIndex={0} onMutate={vi.fn()} addSettings={{} as never}
+                onAddSettingsChange={vi.fn()} infuseTypes={[]} {...props} />
+        );
+    }
+    const nameInput = () => screen.getByDisplayValue(/Tarnished|Edited|Other/) as HTMLInputElement;
+    async function editName() {
+        fireEvent.click(await screen.findByText('Profile'));
+        fireEvent.change(nameInput(), { target: { value: 'Edited' } });
+    }
+
+    it('drops the form of the previous save when a new save is loaded', async () => {
+        mocks.GetCharacter.mockResolvedValue(MOCK_CHAR);
+        const { rerender } = render(tab({ saveLoadKey: 1 }));
+        await editName();
+
+        mocks.GetCharacter.mockResolvedValue({ ...MOCK_CHAR, name: 'Other' });
+        rerender(tab({ saveLoadKey: 2 }));
+
+        await waitFor(() => expect(screen.getByDisplayValue('Other')).toBeInTheDocument());
+        expect(screen.getByRole('button', { name: 'Apply Changes' })).toBeDisabled();
+    });
+
+    it('keeps staged edits on an ordinary refresh and applies only them over the current character', async () => {
+        mocks.GetCharacter.mockResolvedValue({ ...MOCK_CHAR, level: 9, memoryStones: 0, inventory: [] });
+        mocks.SaveCharacter.mockResolvedValue(undefined);
+        const { rerender } = render(tab({ refreshKey: 1 }));
+        await editName();
+
+        // Another tab changed the character in the meantime.
+        const current = { ...MOCK_CHAR, level: 9, memoryStones: 3, inventory: [{ handle: 7, quantity: 4 }] };
+        mocks.GetCharacter.mockResolvedValue(current);
+        rerender(tab({ refreshKey: 2 }));
+        expect(nameInput().value).toBe('Edited');
+        fireEvent.click(screen.getByRole('button', { name: 'Apply Changes' }));
+
+        await waitFor(() => expect(mocks.SaveCharacter).toHaveBeenCalledTimes(1));
+        const saved = mocks.SaveCharacter.mock.calls[0][1];
+        expect(saved.name).toBe('Edited');
+        expect(saved.memoryStones).toBe(3);
+        expect(saved.inventory).toEqual([expect.objectContaining({ handle: 7, quantity: 4 })]);
+        // No attribute was edited, so the stored level is not recomputed.
+        expect(saved.level).toBe(9);
+    });
+});

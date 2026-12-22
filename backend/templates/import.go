@@ -549,7 +549,16 @@ func previewItems(items []TemplateItem, container string, rep *ImportPreviewRepo
 			})
 		}
 
-		if it.Upgrade < 0 || uint32(it.Upgrade) > itemData.MaxUpgrade {
+		if it.Upgrade > 0 && itemData.MaxUpgrade == 0 {
+			rep.Warnings = append(rep.Warnings, ImportPreviewIssue{
+				Severity:   "warning",
+				Code:       IssueCodeWeaponUnupgradeable,
+				Message:    fmt.Sprintf("%q cannot be upgraded; level +%d will be ignored", itemData.Name, it.Upgrade),
+				Container:  container,
+				Position:   it.Position,
+				BaseItemID: it.BaseItemID,
+			})
+		} else if it.Upgrade < 0 || uint32(it.Upgrade) > itemData.MaxUpgrade {
 			rep.Errors = append(rep.Errors, ImportPreviewIssue{
 				Severity:   "error",
 				Code:       IssueCodeUpgradeOutOfRange,

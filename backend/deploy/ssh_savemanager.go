@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -98,16 +99,69 @@ func (m *SSHManager) SetActiveBackup(targetName, backupName string) error {
 	}
 	defer sftpClient.Close()
 
-	dir := path.Dir(t.SavePath)
-	bakPath := path.Join(dir, backupName)
-	data, err := readRemoteFile(sftpClient, bakPath)
+	return setActiveRemote(sftpClient, t.SavePath, backupName)
+}
+
+// setActiveRemote replaces the save with a backup, first preserving the save
+// it overwrites.
+func setActiveRemote(sftpClient *sftp.Client, savePath, backupName string) error {
+	dir := path.Dir(savePath)
+	// Read the chosen backup before creating a new one, which could reuse its name.
+	data, err := readRemoteFile(sftpClient, path.Join(dir, backupName))
 	if err != nil {
 		return fmt.Errorf("cannot read backup: %w", err)
 	}
-	if err := writeRemoteFile(sftpClient, t.SavePath, data); err != nil {
+	if err := preserveRemoteSave(sftpClient, savePath, "Auto-saved before set active"); err != nil {
+		return err
+	}
+	if err := writeRemoteFile(sftpClient, savePath, data); err != nil {
 		return err
 	}
 	writeRemoteFile(sftpClient, remoteActiveMarkerPath(dir), []byte(backupName)) //nolint:errcheck
+	return nil
+}
+
+// preserveRemoteSave backs up the save unless a .bak with the same md5 already
+// exists. A missing save needs no backup.
+func preserveRemoteSave(sftpClient *sftp.Client, savePath, desc string) error {
+	if _, err := sftpClient.Stat(savePath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("cannot check active save: %w", err)
+	}
+
+	data, err := readRemoteFile(sftpClient, savePath)
+	if err != nil {
+		return fmt.Errorf("cannot read active save: %w", err)
+	}
+	activeMD5 := computeMD5(data)
+	dir := path.Dir(savePath)
+
+	// Check whether any .bak already covers this md5.
+	entries, _ := sftpClient.ReadDir(dir)
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".bak") {
+			continue
+		}
+		if f, err := sftpClient.Open(metaPath(path.Join(dir, entry.Name()))); err == nil {
+			jsonData, _ := io.ReadAll(f)
+			f.Close()
+			if readMeta(jsonData).MD5 == activeMD5 {
+				return nil
+			}
+		}
+	}
+
+	stamp := time.Now().Format("20060102_150405")
+	newBak := path.Join(dir, fmt.Sprintf("ER0000.sl2.%s.bak", stamp))
+	if err := writeRemoteFile(sftpClient, newBak, data); err != nil {
+		return fmt.Errorf("cannot save active to backup: %w", err)
+	}
+	meta := BackupMeta{
+		MD5: activeMD5, Tags: []string{},
+		Desc: desc, CreatedAt: time.Now(),
+	}
+	writeRemoteFile(sftpClient, metaPath(newBak), marshalMeta(meta)) //nolint:errcheck
 	return nil
 }
 
@@ -135,44 +189,11 @@ func (m *SSHManager) UnsetActiveBackup(targetName string) error {
 		return nil // nothing to unset
 	}
 
-	data, err := readRemoteFile(sftpClient, t.SavePath)
-	if err != nil {
-		return fmt.Errorf("cannot read active save: %w", err)
-	}
-	activeMD5 := computeMD5(data)
-	dir := path.Dir(t.SavePath)
-
-	// Check whether any .bak already covers this md5.
-	entries, _ := sftpClient.ReadDir(dir)
-	hasMatchingBak := false
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".bak") {
-			continue
-		}
-		if f, err := sftpClient.Open(metaPath(path.Join(dir, entry.Name()))); err == nil {
-			jsonData, _ := io.ReadAll(f)
-			f.Close()
-			if readMeta(jsonData).MD5 == activeMD5 {
-				hasMatchingBak = true
-				break
-			}
-		}
+	if err := preserveRemoteSave(sftpClient, t.SavePath, "Auto-saved before unset"); err != nil {
+		return err
 	}
 
-	if !hasMatchingBak {
-		stamp := time.Now().Format("20060102_150405")
-		newBak := path.Join(dir, fmt.Sprintf("ER0000.sl2.%s.bak", stamp))
-		if err := writeRemoteFile(sftpClient, newBak, data); err != nil {
-			return fmt.Errorf("cannot save active to backup: %w", err)
-		}
-		meta := BackupMeta{
-			MD5: activeMD5, Tags: []string{},
-			Desc: "Auto-saved before unset", CreatedAt: time.Now(),
-		}
-		writeRemoteFile(sftpClient, metaPath(newBak), marshalMeta(meta)) //nolint:errcheck
-	}
-
-	sftpClient.Remove(remoteActiveMarkerPath(dir)) //nolint:errcheck
+	sftpClient.Remove(remoteActiveMarkerPath(path.Dir(t.SavePath))) //nolint:errcheck
 	return sftpClient.Remove(t.SavePath)
 }
 
@@ -344,4 +365,3 @@ func writeRemoteFile(c *sftp.Client, remotePath string, data []byte) error {
 	}
 	return f.Close()
 }
-

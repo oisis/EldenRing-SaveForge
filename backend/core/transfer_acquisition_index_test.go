@@ -2,16 +2,19 @@ package core
 
 import "testing"
 
-func TestAssignDestIndex_InventoryStartsInFreshBucketAboveReservedBoundary(t *testing.T) {
-	slot := &SaveSlot{}
-	slot.Inventory.NextAcquisitionSortId = InvEquipReservedMax
-
-	got := assignDestIndex(slot, containerInventory)
-	if got <= InvEquipReservedMax {
-		t.Fatalf("assigned Index = %d, want above %d", got, InvEquipReservedMax)
-	}
-	if got>>1 == InvEquipReservedMax>>1 {
-		t.Fatalf("assigned Index %d shares bucket %d with native boundary Index %d",
-			got, got>>1, InvEquipReservedMax)
+// A record the player takes out of the chest gets the next free bucket with the
+// "new" bit clear (game 1.17.2: held counter 158 -> Index 316).
+func TestAssignDestIndex_InventoryUsesNextFreeBucketMarkedAsSeen(t *testing.T) {
+	for _, tc := range []struct{ mark, want uint32 }{
+		{316, 316},
+		{315, 316}, // highest index 314: bucket 157 is taken
+		{InvEquipReservedMax, InvEquipReservedMax},
+		{InvEquipReservedMax + 1, InvEquipReservedMax + 2}, // highest index 432: bucket 216 is taken
+	} {
+		slot := &SaveSlot{}
+		slot.Inventory.NextAcquisitionSortId = tc.mark
+		if got := assignDestIndex(slot, containerInventory); got != tc.want {
+			t.Errorf("mark %d: assigned Index = %d, want %d", tc.mark, got, tc.want)
+		}
 	}
 }

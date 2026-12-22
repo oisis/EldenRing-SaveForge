@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AddInventoryWorkspaceItem,
     DiscardInventoryEditSession,
+    GetInventoryEditSession,
     MoveInventoryWorkspaceItem,
     RemoveInventoryWorkspaceItem,
     ReorderInventoryWorkspaceItems,
@@ -28,6 +29,9 @@ export interface UseInventoryWorkspaceResult {
     clearError: () => void;
     start: (charIndex: number) => Promise<editor.InventoryWorkspaceSnapshot | null>;
     refresh: () => Promise<void>;
+    // reload re-reads the current session, keeping changes staged in it. With
+    // nothing staged it starts a fresh one: the save itself may have changed.
+    reload: () => Promise<void>;
     moveItem: (uid: string, target: ContainerKind, targetPosition: number) => Promise<void>;
     reorderItems: (inventoryUIDs: string[], storageUIDs: string[]) => Promise<boolean>;
     transferItem: (uid: string, target: ContainerKind) => Promise<void>;
@@ -46,6 +50,10 @@ export interface UseInventoryWorkspaceResult {
 function snapshotError(label: string, err: unknown): string {
     const msg = err instanceof Error ? err.message : String(err);
     return msg ? `${label}: ${msg}` : label;
+}
+
+function isSessionGone(err: unknown): boolean {
+    return /session .*not found|no active session/i.test(String((err as { message?: string })?.message ?? err));
 }
 
 function findByUID(items: editor.EditableItem[], uid: string): editor.EditableItem | null {
@@ -113,9 +121,6 @@ export function useInventoryWorkspace(): UseInventoryWorkspaceResult {
         label: string,
         op: (sessionID: string) => Promise<T>,
     ): Promise<T | null> => {
-        const sessionGone = (err: unknown) =>
-            /session .*not found|no active session/i.test(String((err as { message?: string })?.message ?? err));
-
         let id = sessionIDRef.current;
         if (!id) {
             const ci = characterIndexRef.current;
@@ -126,7 +131,7 @@ export function useInventoryWorkspace(): UseInventoryWorkspaceResult {
         try {
             return await op(id);
         } catch (err) {
-            if (sessionGone(err) && characterIndexRef.current != null) {
+            if (isSessionGone(err) && characterIndexRef.current != null) {
                 const fresh = (await start(characterIndexRef.current))?.sessionID ?? '';
                 if (fresh) {
                     try { return await op(fresh); }
@@ -148,6 +153,18 @@ export function useInventoryWorkspace(): UseInventoryWorkspaceResult {
             handleError('Validation refresh failed', err);
         }
     }, [handleError]);
+
+    const reload = useCallback(async () => {
+        const id = sessionIDRef.current;
+        if (!id) return;
+        try {
+            const current = await GetInventoryEditSession(id);
+            if (current.dirty) applySnapshot(current);
+            else await start(current.characterIndex);
+        } catch (err) {
+            handleError('Failed to reload inventory session', err);
+        }
+    }, [applySnapshot, handleError, start]);
 
     const moveItem = useCallback(async (uid: string, target: ContainerKind, targetPosition: number) => {
         const id = requireSession('Move failed');
@@ -234,17 +251,22 @@ export function useInventoryWorkspace(): UseInventoryWorkspaceResult {
         setSaving(true);
         setLastError(null);
         try {
-            // Self-heals a lost session; validation errors (e.g. out-of-range
-            // upgrade) are surfaced normally and do NOT trigger a restart.
-            const next = await runSessionOp('Save failed',
-                (id) => SaveInventoryWorkspaceChanges(id));
-            if (!next) return null;
+            const id = requireSession('Save failed');
+            if (!id) return null;
+            // No self-heal here: a fresh session holds none of the staged edits,
+            // so saving it would report success while dropping them.
+            const next = await SaveInventoryWorkspaceChanges(id);
             applySnapshot(next);
             return next;
+        } catch (err) {
+            handleError('Save failed', isSessionGone(err)
+                ? new Error('the editing session was lost, these changes were not saved')
+                : err);
+            return null;
         } finally {
             setSaving(false);
         }
-    }, [applySnapshot, runSessionOp]);
+    }, [applySnapshot, handleError, requireSession]);
 
     const discard = useCallback(async () => {
         const id = sessionIDRef.current;
@@ -291,6 +313,7 @@ export function useInventoryWorkspace(): UseInventoryWorkspaceResult {
         clearError,
         start,
         refresh,
+        reload,
         moveItem,
         reorderItems,
         transferItem,
@@ -300,5 +323,5 @@ export function useInventoryWorkspace(): UseInventoryWorkspaceResult {
         save,
         discard,
         replaceSnapshot,
-    }), [snapshot, loading, saving, lastError, clearError, start, refresh, moveItem, reorderItems, transferItem, addItem, removeItem, updateWeapon, save, discard, replaceSnapshot]);
+    }), [snapshot, loading, saving, lastError, clearError, start, refresh, reload, moveItem, reorderItems, transferItem, addItem, removeItem, updateWeapon, save, discard, replaceSnapshot]);
 }

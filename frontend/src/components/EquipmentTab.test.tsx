@@ -771,6 +771,26 @@ describe('EquipmentTab', () => {
         expect(screen.getByText('×1')).toHaveClass('absolute', 'right-2', 'top-2', 'text-xs');
     });
 
+    it('takes stackability from recordMode, not from the cap', async () => {
+        const entries = [
+            { id: 1, name: 'Capped stack', category: 'tools', iconPath: 'items/tools/a.png', maxInventory: 1, recordMode: 'quantity_stack' },
+            { id: 2, name: 'Separate copy', category: 'melee_armaments', iconPath: 'items/weapons/b.png', maxInventory: 99, recordMode: 'separate_instances' },
+        ];
+        vi.mocked(GetHandArmamentEligibleItems).mockResolvedValue(entries as never);
+        vi.mocked(GetCharacter).mockResolvedValue({
+            inventory: [
+                { ...entries[0], baseId: 1, quantity: 42 },
+                { ...entries[1], baseId: 2, quantity: 1 },
+            ],
+        } as never);
+        render(<EquipmentTab charIdx={0} />);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Weapon slot 1' }));
+
+        expect(await screen.findByText('×42')).toBeInTheDocument();
+        expect(screen.queryByText('×1')).toBeNull();
+    });
+
     it('renders duplicate inventory instances as icon cards after switching from list view', async () => {
         vi.mocked(GetHandArmamentEligibleItems).mockResolvedValue([
             { id: 0x1234, name: 'Duplicate armor', category: 'chest', iconPath: 'items/chest/duplicate.png', maxInventory: 1 },

@@ -459,6 +459,7 @@ export namespace application {
 	    source: string;
 	    slots: SlotDiagResult[];
 	    canRepair: boolean;
+	    badChecksum: boolean;
 
 	    static createFrom(source: any = {}) {
 	        return new DiagnosticsReport(source);
@@ -469,6 +470,7 @@ export namespace application {
 	        this.source = source["source"];
 	        this.slots = this.convertValues(source["slots"], SlotDiagResult);
 	        this.canRepair = source["canRepair"];
+	        this.badChecksum = source["badChecksum"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1570,6 +1572,22 @@ export namespace core {
 		    return a;
 		}
 	}
+	export class InventoryRecordRef {
+	    container: string;
+	    row: number;
+	    handle: number;
+
+	    static createFrom(source: any = {}) {
+	        return new InventoryRecordRef(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.container = source["container"];
+	        this.row = source["row"];
+	        this.handle = source["handle"];
+	    }
+	}
 	export class IssueKey {
 	    slot: number;
 	    domain: string;
@@ -2574,6 +2592,7 @@ export namespace deploy {
 	    savePath: string;
 	    gameStartCmd: string;
 	    gameStopCmd: string;
+	    hostKey?: string;
 
 	    static createFrom(source: any = {}) {
 	        return new Target(source);
@@ -2590,6 +2609,7 @@ export namespace deploy {
 	        this.savePath = source["savePath"];
 	        this.gameStartCmd = source["gameStartCmd"];
 	        this.gameStopCmd = source["gameStopCmd"];
+	        this.hostKey = source["hostKey"];
 	    }
 	}
 
@@ -3305,6 +3325,8 @@ export namespace vm {
 	    equippedByWeaponHandle: number;
 	    equippedByWeaponName: string;
 	    aowHandleShared: boolean;
+	    container: string;
+	    row: number;
 
 	    static createFrom(source: any = {}) {
 	        return new ItemViewModel(source);
@@ -3341,6 +3363,8 @@ export namespace vm {
 	        this.equippedByWeaponHandle = source["equippedByWeaponHandle"];
 	        this.equippedByWeaponName = source["equippedByWeaponName"];
 	        this.aowHandleShared = source["aowHandleShared"];
+	        this.container = source["container"];
+	        this.row = source["row"];
 	    }
 	}
 	export class CharacterViewModel {

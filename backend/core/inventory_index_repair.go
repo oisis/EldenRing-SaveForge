@@ -56,7 +56,7 @@ func RepairDuplicateInventoryIndices(slot *SaveSlot) (InventoryIndexRepairReport
 	// Seed the stride-2 mark from the higher of (NextAcquisitionSortId,
 	// max existing Index + 1). Both inputs may be stale on saves edited by
 	// other tools, so take the max defensively, then round up to an even mark
-	// above InvEquipReservedMax (nextAcquisitionWriteIndex mirrors addToInventory).
+	// above InvEquipReservedMax.
 	var maxIdx uint32
 	for _, it := range slot.Inventory.CommonItems {
 		if it.GaItemHandle == GaHandleEmpty || it.GaItemHandle == GaHandleInvalid {
@@ -154,7 +154,7 @@ func RepairDuplicateInventoryIndices(slot *SaveSlot) (InventoryIndexRepairReport
 	if mark > slot.Inventory.NextAcquisitionSortId {
 		slot.Inventory.NextAcquisitionSortId = mark
 		if slot.Inventory.nextAcqSortIdOff > 0 && slot.Inventory.nextAcqSortIdOff+4 <= len(slot.Data) {
-			binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextAcqSortIdOff:], slot.Inventory.NextAcquisitionSortId)
+			writeInventoryAcquisitionCounter(slot)
 		}
 	}
 
@@ -259,7 +259,7 @@ func AssignFreshInventoryIndex(slot *SaveSlot, scope string, row int) (Inventory
 	if mark+2 > slot.Inventory.NextAcquisitionSortId {
 		slot.Inventory.NextAcquisitionSortId = mark + 2
 		if slot.Inventory.nextAcqSortIdOff > 0 && slot.Inventory.nextAcqSortIdOff+4 <= len(slot.Data) {
-			binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextAcqSortIdOff:], slot.Inventory.NextAcquisitionSortId)
+			writeInventoryAcquisitionCounter(slot)
 		}
 	}
 

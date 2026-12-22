@@ -49,20 +49,10 @@ Zamiast dekompresji i rekompresji całego strumienia, zastępujemy tylko konkret
 
 ### Układ bloków
 
-FromSoftware koduje regulation.bin z FLUSH_BLOCK co 64 KB plaintextu:
-
-```
-Block 0: BND4 bajty [0x00000, 0x10000)   → 65536 bajtów zdekompresowanych
-Block 1: BND4 bajty [0x10000, 0x20000)
-...
-Block N: ostatni blok (może być < 65536 bajtów)
-```
-
-Indeks bloku dla danego offsetu BND4:
-
-```
-blockIdx = bnd4Offset / 65536
-```
+Gra zapisuje 64 KB plaintextu na blok, a ostatni blok jest krótszy. Save
+przepakowany przez Save Forge na PC ma bloki po 128 KB. Dlatego kod odczytuje
+rozmiary bloków ze strumienia: `walkZSTDBlocks` dekoduje nagłówki sekwencji
+każdego bloku, żeby ustalić, ile bajtów on daje.
 
 ### Zakres pól NetworkParam
 
@@ -73,13 +63,23 @@ firstBND4 = paramOffset + rowDataOffset + 0x1C
 lastBND4  = paramOffset + rowDataOffset + 0x24B
 ```
 
-Jeśli dane wiersza przekraczają granicę 64 KB, `firstBlockIdx != lastBlockIdx` i wszystkie bloki w zakresie `[firstBlockIdx, lastBlockIdx]` są zastępowane.
+Jeśli dane wiersza przekraczają granicę bloku, zastępowane są wszystkie bloki od pierwszego do ostatniego, których dotyczą.
 
-### Zabezpieczenie Treeless_Literals
+### Stan, od którego zależy następny blok
 
-Jeśli blok bezpośrednio następujący po ostatnim zastąpionym bloku ma `Literals_Section_Type = Treeless` (wartość `3` w dwóch niskich bitach bajtu nagłówka literałów), reuse'uje drzewo Huffmana z poprzedniego bloku Compressed. Ponieważ ten blok jest zastępowany blokiem Raw (bez drzewa Huffmana), następnik nie mógłby się zdekompresować.
+Blok Compressed może korzystać z tego, co zostawił poprzedni: historii
+powtarzanych offsetów, drzewa Huffmana albo tablic symboli. Blok Raw nie zostawia
+żadnej z tych rzeczy.
 
-Fix: zastąp też następnik Treeless blokiem Raw niosącym odpowiedni wycinek (zmodyfikowanych) danych BND4.
+- W regulation 1.17 następny blok polega na powtarzanych offsetach. Odtwarzają je
+  najwyżej trzy małe bloki Compressed wstawione między bloki Raw, każdy
+  z pojedynczym dopasowaniem długości 3 bajtów.
+- Gdy brakuje drzewa Huffmana albo tablicy symboli, zastępowany zakres rośnie po
+  jednym bloku.
+
+Po każdej próbie cały strumień jest dekodowany i porównywany ze zmienionymi
+danymi. Jeśli żaden układ się nie zgadza, zmiana jest odrzucana, a save zostaje
+bez zmian.
 
 ---
 
@@ -90,18 +90,15 @@ w `backend/core/regulation.go`
 
 Kroki:
 1. Wyodrębnij strumień ZSTD z `regBlob[76 : 76+compSize]`.
-2. Oblicz `firstBlockIdx`, `lastBlockIdx` z offsetów BND4.
-3. Przejdź bloki przez `walkZSTDBlocks` (zatrzymaj się na `lastBlockIdx+3` dla sprawdzenia Treeless).
-4. Sprawdź, czy bloki docelowe mają typ 2 (Compressed) lub 0 (Raw z poprzedniego patcha).
-5. Sprawdź `blocks[lastBlockIdx+1]` pod kątem flagi Treeless_Literals; ustaw `replaceAfterBlock` jeśli prawda.
-6. Zbuduj nowy strumień:
-   - Prefiks vanilla: `stream[:firstBlock.streamStart]`
-   - Bloki Raw dla `[firstBlockIdx, lastBlockIdx]` (i ewentualnie `afterIdx`)
-   - Sufiks vanilla: `stream[replaceStreamEnd:]`
+2. Znajdź pierwszy i ostatni blok według zakresów plaintextu.
+3. Przejdź wszystkie bloki przez `walkZSTDBlocks` i sprawdź, że dokładnie pokrywają dane.
+4. Spróbuj samych bloków Raw (wystarcza dla 1.16), potem bloków Raw z odtworzonymi offsetami.
+5. Zdekoduj wynik i porównaj ze zmienionymi danymi.
+6. Przy niezgodności dołącz następny blok do zakresu i spróbuj ponownie. Ostatni blok ramki nigdy nie jest zastępowany.
 7. Zapisz nowy DCX: skopiuj `regBlob[:76]`, zaktualizuj `compressedSize` na offsecie `[32:36]` (big-endian), dołącz nowy strumień.
 
 `walkZSTDBlocks(stream []byte, maxBlocks int) ([]zstdBlock, error)`  
-Parsuje nagłówek ramki ZSTD (pola FHD, window descriptor, DID, FCS) żeby znaleźć pierwszy blok, następnie przechodzi nagłówki bloków zbierając `{streamStart, streamEnd, btype, last}`.
+W `backend/core/zstd_blocks.go`. Zwraca każdy blok z położeniem w strumieniu, zakresem danych, które daje, i powtarzanymi offsetami, które zostawia. Literały nie są dekodowane.
 
 `makeRawBlockHeader(dataSize int, last bool) []byte`  
 Zwraca 3-bajtowy nagłówek bloku ZSTD: `Block_Size << 3 | Last_Block_Bit`.

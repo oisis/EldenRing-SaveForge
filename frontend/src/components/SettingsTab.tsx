@@ -16,6 +16,8 @@ import {useFavorites} from '../state/favorites';
 import {InventoryIssuesModal} from './InventoryIssuesModal';
 import {SaveManagerModal} from './SaveManagerModal';
 import {ChaosWarningModal} from './ChaosWarningModal';
+import {HostKeyModal} from './HostKeyModal';
+import {parseHostKeyChange, type HostKeyChange} from '../lib/hostKey';
 import {scanRepairIssuesLoaded, type RepairIssueReport} from '../lib/repairIssues';
 
 interface SettingsTabProps {
@@ -206,6 +208,8 @@ export function SettingsTab({
     const [showForm, setShowForm] = useState(false);
     const [deploying, setDeploying] = useState(false);
     const [showSaveManager, setShowSaveManager] = useState(false);
+    const [hostKeyChange, setHostKeyChange] = useState<(HostKeyChange & {target: string}) | null>(null);
+    const [trustedKeys, setTrustedKeys] = useState(0);
 
     const loadTargets = useCallback(() => {
         GetDeployTargets().then(t => setTargets(t || [])).catch(() => setTargets([]));
@@ -238,15 +242,35 @@ export function SettingsTab({
     };
 
     // Deploy handlers
+    // The form sends no host key: the backend keeps the remembered one while the
+    // address stays the same, and a new target starts without one.
     const handleSaveTarget = async () => {
         if (!editTarget.name || (editTarget.type === 'ssh' && !editTarget.host)) { toast.error('Name and host required'); return; }
         if (!editTarget.savePath) { toast.error('Save path required'); return; }
-        try { await SaveDeployTarget(editTarget); toast.success(`Target "${editTarget.name}" saved`); loadTargets(); setShowForm(false); setSelectedTarget(editTarget.name); }
+        try { await SaveDeployTarget(new deploy.Target({...editTarget, hostKey: ''})); toast.success(`Target "${editTarget.name}" saved`); loadTargets(); setShowForm(false); setSelectedTarget(editTarget.name); }
         catch (e) { toast.error(String(e)); }
     };
     const handleDeleteTarget = async (name: string) => {
         try { await DeleteDeployTarget(name); toast.success(`Deleted "${name}"`); if (selectedTarget === name) setSelectedTarget(''); loadTargets(); }
         catch (e) { toast.error(String(e)); }
+    };
+    // A device whose SSH host key changed is refused by the backend; ask whether
+    // to trust the new key.
+    const checkHostKey = useCallback((target: string, e: unknown) => {
+        const change = parseHostKeyChange(e);
+        if (change) setHostKeyChange({...change, target});
+    }, []);
+    const handleTrustHostKey = async () => {
+        const target = targets.find(t => t.name === hostKeyChange?.target);
+        if (!hostKeyChange || !target) return;
+        try {
+            await SaveDeployTarget(new deploy.Target({...target, hostKey: hostKeyChange.key}));
+            toast.success(`New key of "${target.name}" trusted. Repeat the last action.`);
+            loadTargets();
+            setTrustedKeys(n => n + 1);
+        }
+        catch (e) { toast.error(String(e)); }
+        finally { setHostKeyChange(null); }
     };
     const handleTestConnection = async () => {
         if (!selectedTarget) return;
@@ -254,13 +278,13 @@ export function SettingsTab({
         // Both outcomes go through toast, which also writes the full text to the
         // bottom console — the one-line status alone truncates the SSH cause.
         try { toast.success(`Connection test OK — ${await TestSSHConnection(selectedTarget)}`, { id: tid }); }
-        catch (e) { toast.error(`Connection test to "${selectedTarget}" failed: ${String(e)}`, { id: tid }); }
+        catch (e) { toast.error(`Connection test to "${selectedTarget}" failed: ${String(e)}`, { id: tid }); checkHostKey(selectedTarget, e); }
     };
     const handleUpload = async () => {
         if (!selectedTarget) return; setDeploying(true);
         const tid = toast.loading(`Uploading save to "${selectedTarget}"...`);
         try { const msg = await DeploySave(selectedTarget); toast.success(`Upload OK — ${msg}`, { id: tid }); }
-        catch (e) { toast.error(`Upload to "${selectedTarget}" failed: ${String(e)}`, { id: tid }); }
+        catch (e) { toast.error(`Upload to "${selectedTarget}" failed: ${String(e)}`, { id: tid }); checkHostKey(selectedTarget, e); }
         finally { setDeploying(false); }
     };
     const handleDownload = async () => {
@@ -271,22 +295,22 @@ export function SettingsTab({
             toast.success('Downloaded & loaded', { id: tid });
             await onAfterLoad(plat);
         }
-        catch (e) { toast.error(String(e), { id: tid }); }
+        catch (e) { toast.error(String(e), { id: tid }); checkHostKey(selectedTarget, e); }
         finally { setDeploying(false); }
     };
     const handleLaunch = async () => {
         if (!selectedTarget) return;
-        try { const msg = await LaunchRemoteGame(selectedTarget); toast.success(msg || 'Game launch sent'); } catch (e) { toast.error(String(e)); }
+        try { const msg = await LaunchRemoteGame(selectedTarget); toast.success(msg || 'Game launch sent'); } catch (e) { toast.error(String(e)); checkHostKey(selectedTarget, e); }
     };
     const handleClose = async () => {
         if (!selectedTarget) return;
-        try { const msg = await CloseRemoteGame(selectedTarget); toast.success(msg || 'Game close sent'); } catch (e) { toast.error(String(e)); }
+        try { const msg = await CloseRemoteGame(selectedTarget); toast.success(msg || 'Game close sent'); } catch (e) { toast.error(String(e)); checkHostKey(selectedTarget, e); }
     };
     const handleDeployAndLaunch = async () => {
         if (!selectedTarget) return; setDeploying(true);
         const tid = toast.loading('Upload → Launch...');
         try { await DeployAndLaunch(selectedTarget); toast.success('Deploy complete', { id: tid }); }
-        catch (e) { toast.error(String(e), { id: tid }); }
+        catch (e) { toast.error(String(e), { id: tid }); checkHostKey(selectedTarget, e); }
         finally { setDeploying(false); }
     };
     const handleCloseAndDownload = async () => {
@@ -297,7 +321,7 @@ export function SettingsTab({
             toast.success('Game closed & save loaded', { id: tid });
             await onAfterLoad(plat);
         }
-        catch (e) { toast.error(String(e), { id: tid }); }
+        catch (e) { toast.error(String(e), { id: tid }); checkHostKey(selectedTarget, e); }
         finally { setDeploying(false); }
     };
 
@@ -645,6 +669,16 @@ export function SettingsTab({
                 platform={platform}
                 onAfterLoad={onAfterLoad}
                 onClose={() => setShowSaveManager(false)}
+                onDeployError={checkHostKey}
+                reloadKey={trustedKeys}
+            />
+        )}
+        {hostKeyChange && (
+            <HostKeyModal
+                target={hostKeyChange.target}
+                change={hostKeyChange}
+                onTrust={handleTrustHostKey}
+                onCancel={() => setHostKeyChange(null)}
             />
         )}
         {chaosModalOpen && (

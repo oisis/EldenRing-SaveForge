@@ -111,6 +111,11 @@ function eligibleItemsForSlot(label: string): Promise<db.ItemEntry[]> {
     return Promise.resolve([]);
 }
 
+// Caps do not tell how an item is stored; recordMode does (caps only cover entries without it).
+function isStackable(item: { recordMode?: string; maxInventory: number }) {
+    return item.recordMode ? item.recordMode === 'quantity_stack' : item.maxInventory > 1;
+}
+
 function toPickerItem(item: db.ItemEntry): PickerItem {
     const weapon = isWeaponCategory(item.category);
     const armor = isArmorCategory(item.category);
@@ -124,7 +129,7 @@ function toPickerItem(item: db.ItemEntry): PickerItem {
         category: item.category,
         iconPath: item.iconPath,
         maxInventory: Math.max(1, item.maxInventory || 1),
-        stackable: item.maxInventory > 1,
+        stackable: isStackable(item),
         weight: item.weight,
         isWeapon: weapon,
         isArmor: armor,
@@ -161,7 +166,7 @@ function toOwnedPickerItem(
         iconPath: canonicalID != null ? (eligibleItem?.iconPath ?? item.iconPath) : item.iconPath,
         quantity: item.quantity,
         maxInventory: Math.max(1, item.maxInventory || 1),
-        stackable: item.maxInventory > 1,
+        stackable: isStackable(item),
         weight: eligibleItem?.weight,
         acquisitionOrder,
         isWeapon: weapon,
@@ -248,7 +253,7 @@ function ItemCard({ item, source, view, weaponList, physickPicker, selected, dis
 
     return (
         <div data-picker-selected={selected || undefined} className={`relative flex min-h-32 flex-col rounded-lg border p-2 transition-colors ${selectionClass}`}>
-            {item.quantity != null && item.stackable && <span className="absolute right-2 top-2 text-xs font-black text-foreground">×{item.quantity}</span>}
+            {item.quantity != null && item.stackable && (item.quantity > 1 || item.maxInventory > 1) && <span className="absolute right-2 top-2 text-xs font-black text-foreground">×{item.quantity}</span>}
             {costLabel && <span className="absolute left-2 top-2 rounded bg-muted px-1 text-[9px] font-black text-muted-foreground">{costLabel}</span>}
             <button type="button" disabled={disabled} aria-label={`Select ${item.name}`} className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 disabled:cursor-not-allowed" onClick={() => onSelect(item)} onDoubleClick={() => onActivate(item)}>
                 <img className={`${source === 'database' ? 'h-20 w-20' : 'h-16 w-16'} object-contain`} src={iconSrc(item.iconPath)} alt={item.name} />
@@ -428,7 +433,7 @@ export function EquipmentItemPickerModal({ slotLabel, charIdx, initialSelection,
         }
     };
     const commitSelection = (item: PickerItem) => {
-        if (source === 'database' && item.stackable) {
+        if (source === 'database' && item.stackable && item.maxInventory > 1) {
             setQuantityItem(item);
             setQuantity(1);
             return;

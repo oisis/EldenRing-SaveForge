@@ -220,6 +220,21 @@ func reprojectNativeGaItems(slot *SaveSlot) error {
 	return nil
 }
 
+// restoreNativeGaItemOrder puts the records at the positions the game expects
+// when only their order is wrong. Older editors placed records elsewhere; the
+// game still loads such a save, because it resolves items by handle, and writes
+// the native order back. Any other defect leaves the slot untouched, so the
+// allocator and the removal preflight still refuse it.
+func restoreNativeGaItemOrder(slot *SaveSlot) {
+	if _, err := analyzeNativeGaItemLayout(slot); err == nil {
+		return
+	}
+	snapshot := SnapshotSlot(slot)
+	if err := rebuildAfterGaItemRemoval(slot); err != nil {
+		RestoreSlot(slot, snapshot)
+	}
+}
+
 func projectNativeGaItemRecords(records []GaItemFull) []GaItemFull {
 	projected := make([]GaItemFull, len(records))
 	position := 0

@@ -2,6 +2,7 @@ package application
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/oisis/EldenRing-SaveForge/backend/core"
 	"github.com/oisis/EldenRing-SaveForge/backend/db"
@@ -95,4 +96,66 @@ func resolveSpellWrites(slot *core.SaveSlot, sel *templates.SectionSelection, se
 		})
 	}
 	return writes, warnings, nil
+}
+
+// filterSpellWrites drops template writes SaveEquippedSpells would reject: a
+// spell equipped twice, an unknown Memory Slot cost, or a loadout over the
+// character's capacity. A dropped write leaves the live record in place.
+func filterSpellWrites(slot *core.SaveSlot, writes []core.SpellWrite) ([]core.SpellWrite, []templates.ImportPreviewIssue, error) {
+	raw, err := slot.ReadEquippedState()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read equipped spells: %w", err)
+	}
+	capacity := activeSpellSlotCount(slot, raw, activeTalismanSlotCount(slot.Player.TalismanSlots))
+
+	var warnings []templates.ImportPreviewIssue
+	for {
+		rejected, reason := firstRejectedSpellWrite(raw.Spells, writes, capacity)
+		if rejected < 0 {
+			return writes, warnings, nil
+		}
+		key := templates.SpellSlotOrder[writes[rejected].SlotIndex]
+		warnings = append(warnings, templates.ImportPreviewIssue{
+			Severity:  "warning",
+			Code:      templates.IssueCodeStructureInvalid,
+			Message:   fmt.Sprintf("spells.%s: %s; slot skipped", key, reason),
+			Container: key,
+		})
+		writes = slices.Delete(slices.Clone(writes), rejected, rejected+1)
+	}
+}
+
+// firstRejectedSpellWrite checks the loadout the writes would produce, counting
+// the records they leave untouched first. It returns -1 when every write fits.
+func firstRejectedSpellWrite(live [core.EquippedSpellSlotCount]uint32, writes []core.SpellWrite, capacity int) (int, string) {
+	written := make(map[int]bool, len(writes))
+	for _, w := range writes {
+		written[w.SlotIndex] = true
+	}
+	equipped := make(map[uint32]bool)
+	total := 0
+	for i, id := range live {
+		if !written[i] && id != core.EquippedSpellEmptySentinel {
+			equipped[id] = true
+			cost, _ := db.SpellMemorySlotCost(templates.SpellItemIDPrefix | id)
+			total += int(cost)
+		}
+	}
+	for i, w := range writes {
+		if w.SpellID == core.EquippedSpellEmptySentinel {
+			continue
+		}
+		cost, ok := db.SpellMemorySlotCost(templates.SpellItemIDPrefix | w.SpellID)
+		switch {
+		case equipped[w.SpellID]:
+			return i, "spell is already equipped"
+		case !ok:
+			return i, "spell has no known Memory Slot cost"
+		case total+int(cost) > capacity:
+			return i, fmt.Sprintf("loadout exceeds the %d available Memory Slots", capacity)
+		}
+		equipped[w.SpellID] = true
+		total += int(cost)
+	}
+	return -1, ""
 }

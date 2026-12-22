@@ -22,12 +22,15 @@ func TestAddItemsToSlotBatch_NewInventoryRecordAdvancesCounters(t *testing.T) {
 
 	const wantIndex = uint32(969)
 	const wantNextAcq = uint32(970)
-	const wantNextEquip = uint32(434)
+	const wantRawNextAcq = uint32(485) // next free bucket: 969/2 + 1
 
+	// The game stores 384 + the highest row used and the next free bucket.
+	lastRow := lastOccupiedCommonRow(slot)
+	preNextEquip := uint32(KeyItemCount + lastRow)
 	slot.Inventory.NextAcquisitionSortId = 968
-	slot.Inventory.NextEquipIndex = 433
-	binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextAcqSortIdOff:], 968)
-	binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextEquipIndexOff:], 433)
+	slot.Inventory.NextEquipIndex = preNextEquip
+	binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextAcqSortIdOff:], 484)
+	binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextEquipIndexOff:], preNextEquip)
 
 	if err := AddItemsToSlotBatch(slot, []ItemToAdd{{ItemID: testThrowingDaggerID, InvQty: 1}}); err != nil {
 		t.Fatalf("AddItemsToSlotBatch: %v", err)
@@ -51,6 +54,10 @@ func TestAddItemsToSlotBatch_NewInventoryRecordAdvancesCounters(t *testing.T) {
 		t.Errorf("record Index = %d, want %d", rec.Index, wantIndex)
 	}
 
+	wantNextEquip := preNextEquip
+	if row := lastOccupiedCommonRow(slot); row > lastRow {
+		wantNextEquip = uint32(KeyItemCount + row)
+	}
 	if slot.Inventory.NextAcquisitionSortId != wantNextAcq {
 		t.Errorf("struct NextAcquisitionSortId = %d, want %d", slot.Inventory.NextAcquisitionSortId, wantNextAcq)
 	}
@@ -58,10 +65,10 @@ func TestAddItemsToSlotBatch_NewInventoryRecordAdvancesCounters(t *testing.T) {
 		t.Errorf("struct NextEquipIndex = %d, want %d", slot.Inventory.NextEquipIndex, wantNextEquip)
 	}
 
-	// Physical bytes for both counters must match the in-memory struct state.
+	// The save holds the next free bucket and the same NextEquipIndex as memory.
 	rawNextAcq := binary.LittleEndian.Uint32(slot.Data[slot.Inventory.nextAcqSortIdOff:])
-	if rawNextAcq != wantNextAcq {
-		t.Errorf("binary NextAcquisitionSortId = %d, want %d", rawNextAcq, wantNextAcq)
+	if rawNextAcq != wantRawNextAcq {
+		t.Errorf("binary NextAcquisitionSortId = %d, want %d", rawNextAcq, wantRawNextAcq)
 	}
 	rawNextEquip := binary.LittleEndian.Uint32(slot.Data[slot.Inventory.nextEquipIndexOff:])
 	if rawNextEquip != wantNextEquip {
@@ -88,29 +95,47 @@ func TestAddItemsToSlotBatch_NewInventoryRecordAdvancesCounters(t *testing.T) {
 	}
 }
 
-// TestAddToInventory_ExistingStackTopupDoesNotAdvanceCounters guards the
-// scoped-out half of the T210 fix: raising the quantity of an already-owned
-// Inventory.CommonItems stack must leave its Index, NextAcquisitionSortId, and
-// NextEquipIndex untouched — only a genuinely NEW record advances them.
-func TestAddToInventory_ExistingStackTopupDoesNotAdvanceCounters(t *testing.T) {
+// TestAddToInventory_ExistingStackTopupTakesNextBucket: the game gives a stack
+// that grows the next free bucket and keeps the "new" bit (1.17.2: buying one
+// more took an unseen stack 283 -> 299 and a seen one 294 -> 318). No row is
+// taken, so NextEquipIndex stays. A stack that does not grow keeps its Index.
+func TestAddToInventory_ExistingStackTopupTakesNextBucket(t *testing.T) {
 	const handle = uint32(0xB0000A11)
-	items := []InventoryItem{{GaItemHandle: handle, Quantity: 1, Index: 969}}
-	slot := buildNextEquipFixture(t, items, 434, 970)
+	for _, tc := range []struct {
+		name                       string
+		index, qty                 uint32
+		wantIndex, wantMark, wantR uint32
+	}{
+		{"unseen stack grows", 969, 5, 971, 972, 486},
+		{"seen stack grows", 968, 5, 970, 971, 486},
+		{"same quantity", 969, 3, 969, 970, 485},
+		{"lower quantity", 969, 1, 969, 970, 485},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := []InventoryItem{{GaItemHandle: handle, Quantity: 3, Index: tc.index}}
+			slot := buildNextEquipFixture(t, items, 434, 970)
+			binary.LittleEndian.PutUint32(slot.Data[slot.Inventory.nextAcqSortIdOff:], 485)
 
-	if err := addToInventory(slot, handle, 5, false, false, false); err != nil {
-		t.Fatalf("addToInventory (topup): %v", err)
-	}
+			if err := addToInventory(slot, handle, tc.qty, false, false, false); err != nil {
+				t.Fatalf("addToInventory: %v", err)
+			}
 
-	if got := slot.Inventory.CommonItems[0].Quantity; got != 5 {
-		t.Fatalf("quantity after topup = %d, want 5", got)
-	}
-	if got := slot.Inventory.CommonItems[0].Index; got != 969 {
-		t.Errorf("Index changed by topup: got %d, want unchanged 969", got)
-	}
-	if slot.Inventory.NextAcquisitionSortId != 970 {
-		t.Errorf("NextAcquisitionSortId changed by topup: got %d, want unchanged 970", slot.Inventory.NextAcquisitionSortId)
-	}
-	if slot.Inventory.NextEquipIndex != 434 {
-		t.Errorf("NextEquipIndex changed by topup: got %d, want unchanged 434", slot.Inventory.NextEquipIndex)
+			want := InventoryItem{GaItemHandle: handle, Quantity: tc.qty, Index: tc.wantIndex}
+			if got := slot.Inventory.CommonItems[0]; got != want {
+				t.Errorf("record = %+v, want %+v", got, want)
+			}
+			if got := binary.LittleEndian.Uint32(slot.Data[slot.MagicOffset+InvStartFromMagic+8:]); got != tc.wantIndex {
+				t.Errorf("binary Index = %d, want %d", got, tc.wantIndex)
+			}
+			if slot.Inventory.NextAcquisitionSortId != tc.wantMark {
+				t.Errorf("NextAcquisitionSortId = %d, want %d", slot.Inventory.NextAcquisitionSortId, tc.wantMark)
+			}
+			if got := binary.LittleEndian.Uint32(slot.Data[slot.Inventory.nextAcqSortIdOff:]); got != tc.wantR {
+				t.Errorf("binary NextAcquisitionSortId = %d, want %d", got, tc.wantR)
+			}
+			if slot.Inventory.NextEquipIndex != 434 {
+				t.Errorf("NextEquipIndex changed by topup: got %d, want unchanged 434", slot.Inventory.NextEquipIndex)
+			}
+		})
 	}
 }
