@@ -61,7 +61,7 @@ const customNotes = () => screen.queryAllByText('Custom value in this save');
 async function renderLoaded(stored: Stored = {}) {
     read.mockResolvedValue(settings(stored));
     const view = render(<QualityOfLifeTab platform="PS4" />);
-    await screen.findByText('Less waiting');
+    await screen.findByText('Comfort');
     return view;
 }
 
@@ -247,7 +247,7 @@ describe('QualityOfLifeTab', () => {
         const view = render(<QualityOfLifeTab platform="PS4" />);
         view.rerender(<QualityOfLifeTab platform={null} />);
         view.rerender(<QualityOfLifeTab platform="PS4" />);
-        await screen.findByText('Less waiting');
+        await screen.findByText('Comfort');
         await act(async () => stale.resolve(settings({ respawn: 'on' })));
 
         expect(checked('Faster respawn')).toBe('false');

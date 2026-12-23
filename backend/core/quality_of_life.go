@@ -20,6 +20,12 @@ const (
 	switchOn     = "on"
 	switchOff    = "off"
 	switchCustom = "custom"
+
+	// Enemies and bosses have their camera rows in this ID range, next to the row
+	// RideParam points at.
+	firstEnemyCamID = 2000
+	lastEnemyCamID  = 9999
+	rideCamID       = 3010
 )
 
 // QualityOfLifeSwitch is an on/off setting. State is "on", "off" or "custom".
@@ -68,14 +74,26 @@ var (
 	menuRow       = paramRow{menuCommonParamName, "MENU_COMMON_PARAM_ST", 256, 0}
 	gameSystemRow = paramRow{gameSystemParamName, "GAME_SYSTEM_COMMON_PARAM_ST", 1024, 0}
 	footCamRow    = paramRow{lockCamParamName, "LOCK_CAM_PARAM_ST", 128, 0}
-	torrentCamRow = paramRow{lockCamParamName, "LOCK_CAM_PARAM_ST", 128, 3010}
+	// The camera on Torrent is row 1000, and row 1001 while locked on.
+	torrentCamRow       = paramRow{lockCamParamName, "LOCK_CAM_PARAM_ST", 128, 1000}
+	torrentLockOnCamRow = paramRow{lockCamParamName, "LOCK_CAM_PARAM_ST", 128, 1001}
+	spiritPaleRow       = paramRow{phantomParamName, phantomParamType, phantomRowSize, 200}
+	spiritFaintRow      = paramRow{phantomParamName, phantomParamType, phantomRowSize, 201}
+	// The Tree Sentinel row tells how far the enemy rows have moved.
+	enemyAnchorRow = paramRow{lockCamParamName, "LOCK_CAM_PARAM_ST", 128, 3250}
 )
 
+// enemyAnchorVanilla holds the vanilla camera fields of enemyAnchorRow by offset.
+var enemyAnchorVanilla = map[int]float32{0x00: 4, 0x0C: 1.65, 0x14: 48}
+
 var (
-	qualityOfLifeRows = []paramRow{menuRow, gameSystemRow, footCamRow, torrentCamRow}
+	qualityOfLifeRows = []paramRow{
+		menuRow, gameSystemRow, footCamRow, torrentCamRow, torrentLockOnCamRow, spiritPaleRow, spiritFaintRow,
+		enemyAnchorRow,
+	}
 	// Each table is repacked on its own: one byte range over several tables
 	// would replace too many blocks to fit in the save.
-	qualityOfLifeTables = []string{menuCommonParamName, gameSystemParamName, lockCamParamName}
+	qualityOfLifeTables = []string{menuCommonParamName, gameSystemParamName, lockCamParamName, phantomParamName}
 )
 
 // paramField is one f32 field of a row.
@@ -98,34 +116,64 @@ type switchSetting struct {
 var switchSettings = []switchSetting{
 	{"respawn", "Faster respawn", "The screen fades out 1 s after you die. Default: 3.8 s.",
 		[]switchField{{paramField{menuRow, 0x00}, 3.8, 1.0}}},
-	{"compass", "Longer compass range", "Sites of Grace and your map markers show from 150 m. Default: 50 m.",
-		[]switchField{{paramField{menuRow, 0x70}, 50, 150}, {paramField{menuRow, 0x74}, 50, 150}}},
+	{"compass", "Longer compass range", "Your map markers show from 150 m. Default: 50 m.",
+		[]switchField{{paramField{menuRow, 0x70}, 50, 150}}},
 	{"map", "Faster world map", "The cursor moves about twice as fast and zoom takes 0.2 s. Default: 0.5 s.",
 		[]switchField{{paramField{menuRow, 0x38}, 420, 800}, {paramField{menuRow, 0xC8}, 0.5, 0.2}}},
 	{"spirits", "Walk through spirit ashes", "A spirit in your way lets you pass after 0.1 s. Default: 0.5 s.",
 		[]switchField{{paramField{gameSystemRow, 0x220}, 0.5, 0.1}}},
+	// The fields are the alphas of the edge, front and multiply colours.
+	{"spiritColour", "Natural spirit ash colours", "Spirit ashes lose their pale glow and show their own colours.",
+		[]switchField{
+			{paramField{spiritPaleRow, 0x00}, 0.1, 0}, {paramField{spiritPaleRow, 0x04}, 0.25, 0},
+			{paramField{spiritPaleRow, 0x08}, 0.9, 1},
+			{paramField{spiritFaintRow, 0x00}, 0.1, 0}, {paramField{spiritFaintRow, 0x04}, 0.2, 0},
+			{paramField{spiritFaintRow, 0x08}, 0.25, 1},
+		}},
 }
 
+// sliderSetting writes its value to the same offset of every row and shows the
+// value of the first one.
 type sliderSetting struct {
 	id, group, label, unit    string
-	field                     paramField
+	rows                      []paramRow
+	offset                    int
 	min, max, step, byDefault float32
 }
 
+func (s sliderSetting) fields() []paramField {
+	fields := make([]paramField, len(s.rows))
+	for i, row := range s.rows {
+		fields[i] = paramField{row, s.offset}
+	}
+	return fields
+}
+
+var (
+	footCamRows    = []paramRow{footCamRow}
+	torrentCamRows = []paramRow{torrentCamRow, torrentLockOnCamRow}
+)
+
 var sliderSettings = []sliderSetting{
-	distanceSlider("footDistance", "On foot", footCamRow, 3.8),
-	fovSlider("footFov", "On foot", footCamRow, 48),
-	distanceSlider("torrentDistance", "On Torrent", torrentCamRow, 4.5),
-	fovSlider("torrentFov", "On Torrent", torrentCamRow, 54.5),
+	distanceSlider("footDistance", "On foot", footCamRows, 3.8),
+	heightSlider("footHeight", "On foot", footCamRows, 1.45),
+	fovSlider("footFov", "On foot", footCamRows, 48),
+	distanceSlider("torrentDistance", "On Torrent", torrentCamRows, 4.5),
+	heightSlider("torrentHeight", "On Torrent", torrentCamRows, 1.87),
+	fovSlider("torrentFov", "On Torrent", torrentCamRows, 54.5),
 }
 
 // The camera limits stay inside the values the game uses in its own rows.
-func distanceSlider(id, group string, row paramRow, byDefault float32) sliderSetting {
-	return sliderSetting{id, group, "Distance", " m", paramField{row, 0x00}, 2.5, 8, 0.1, byDefault}
+func distanceSlider(id, group string, rows []paramRow, byDefault float32) sliderSetting {
+	return sliderSetting{id, group, "Distance", " m", rows, 0x00, 2.5, 8, 0.1, byDefault}
 }
 
-func fovSlider(id, group string, row paramRow, byDefault float32) sliderSetting {
-	return sliderSetting{id, group, "Field of view", "°", paramField{row, 0x14}, 43, 56, 0.5, byDefault}
+func heightSlider(id, group string, rows []paramRow, byDefault float32) sliderSetting {
+	return sliderSetting{id, group, "Height", " m", rows, 0x0C, 1, 2.5, 0.01, byDefault}
+}
+
+func fovSlider(id, group string, rows []paramRow, byDefault float32) sliderSetting {
+	return sliderSetting{id, group, "Field of view", "°", rows, 0x14, 43, 56, 0.5, byDefault}
 }
 
 // ReadQualityOfLife returns every setting as stored in UserData11. It never
@@ -145,7 +193,7 @@ func ReadQualityOfLife(ud11 []byte) (*QualityOfLife, error) {
 		result.Sliders = append(result.Sliders, QualityOfLifeSlider{
 			ID: s.id, Group: s.group, Label: s.label, Unit: s.unit,
 			Min: s.min, Max: s.max, Step: s.step, Default: s.byDefault,
-			Value: reg.value(s.field),
+			Value: reg.value(s.fields()[0]),
 		})
 	}
 	return result, nil
@@ -163,6 +211,8 @@ func PatchQualityOfLife(ud11 []byte, change QualityOfLifeChange) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
+
+	writes = append(writes, reg.enemyWrites(change.Sliders)...)
 
 	result := slices.Clone(ud11)
 	for _, table := range qualityOfLifeTables {
@@ -227,7 +277,9 @@ func (c QualityOfLifeChange) writes() ([]fieldWrite, error) {
 		if !(value >= s.min && value <= s.max) {
 			return nil, fmt.Errorf("%s must be %g-%g, got %g", s.id, s.min, s.max, value)
 		}
-		writes = append(writes, fieldWrite{s.field, value})
+		for _, f := range s.fields() {
+			writes = append(writes, fieldWrite{f, value})
+		}
 	}
 	return writes, nil
 }
@@ -236,7 +288,8 @@ func (c QualityOfLifeChange) writes() ([]fieldWrite, error) {
 // edited row.
 type qualityOfLifeRegulation struct {
 	*ps4Regulation
-	rowOff map[paramRow]int
+	rowOff    map[paramRow]int
+	enemyRows []paramRow
 }
 
 // openQualityOfLife unpacks UserData11 and locates every edited row, so that one
@@ -247,15 +300,44 @@ func openQualityOfLife(ud11 []byte) (*qualityOfLifeRegulation, error) {
 		return nil, err
 	}
 
-	reg := &qualityOfLifeRegulation{ps4, make(map[paramRow]int, len(qualityOfLifeRows))}
+	reg := &qualityOfLifeRegulation{ps4Regulation: ps4, rowOff: map[paramRow]int{}}
 	for _, row := range qualityOfLifeRows {
-		off, err := findParamRowOffset(reg.bnd4, row.file, row.paramType, row.rowSize, row.id)
-		if err != nil {
+		if err := reg.locate(row); err != nil {
 			return nil, err
 		}
-		reg.rowOff[row] = off
+	}
+	if err := reg.locateEnemyRows(); err != nil {
+		return nil, err
 	}
 	return reg, reg.checkFinite()
+}
+
+func (r *qualityOfLifeRegulation) locate(row paramRow) error {
+	off, err := findParamRowOffset(r.bnd4, row.file, row.paramType, row.rowSize, row.id)
+	if err != nil {
+		return err
+	}
+	r.rowOff[row] = off
+	return nil
+}
+
+func (r *qualityOfLifeRegulation) locateEnemyRows() error {
+	cam := enemyAnchorRow
+	table, err := parseParamTable(r.bnd4, cam.file, cam.paramType, cam.rowSize)
+	if err != nil {
+		return fmt.Errorf("find enemy cameras: %w", err)
+	}
+	for _, id := range table.order {
+		if id < firstEnemyCamID || id > lastEnemyCamID || id == rideCamID {
+			continue
+		}
+		row := paramRow{cam.file, cam.paramType, cam.rowSize, id}
+		if err := r.locate(row); err != nil {
+			return err
+		}
+		r.enemyRows = append(r.enemyRows, row)
+	}
+	return nil
 }
 
 // checkFinite refuses NaN and Inf, which JSON cannot carry.
@@ -267,7 +349,12 @@ func (r *qualityOfLifeRegulation) checkFinite() error {
 		}
 	}
 	for _, s := range sliderSettings {
-		fields = append(fields, s.field)
+		fields = append(fields, s.fields()...)
+	}
+	for _, row := range r.enemyRows {
+		for _, offset := range slices.Sorted(maps.Keys(enemyAnchorVanilla)) {
+			fields = append(fields, paramField{row, offset})
+		}
 	}
 
 	for _, f := range fields {
@@ -298,6 +385,37 @@ func (r *qualityOfLifeRegulation) switchState(s switchSetting) string {
 	default:
 		return switchCustom
 	}
+}
+
+// enemyWrites moves the enemy cameras along with the foot sliders of a change.
+// While riding, the game adds the Torrent row minus row 0 to the camera of the
+// current enemy, so a farther foot camera alone would pull that camera into the
+// player.
+func (r *qualityOfLifeRegulation) enemyWrites(sliders map[string]float32) []fieldWrite {
+	var writes []fieldWrite
+	for _, s := range sliderSettings {
+		value, requested := sliders[s.id]
+		if !requested || s.rows[0] != footCamRow {
+			continue
+		}
+		anchor := r.value(paramField{enemyAnchorRow, s.offset})
+		moved := float64(anchor) - float64(enemyAnchorVanilla[s.offset])
+		// One rounded step for all rows, so that the default restores them exactly.
+		move := roundCamera(float64(value) - float64(s.byDefault) - moved)
+		if move == 0 {
+			continue
+		}
+		for _, row := range r.enemyRows {
+			f := paramField{row, s.offset}
+			writes = append(writes, fieldWrite{f, float32(roundCamera(float64(r.value(f)) + move))})
+		}
+	}
+	return writes
+}
+
+// roundCamera rounds to the 0.01 grid of the vanilla camera values.
+func roundCamera(v float64) float64 {
+	return math.Round(v*100) / 100
 }
 
 // apply stores the writes of one table in the BND4 copy and returns the first
