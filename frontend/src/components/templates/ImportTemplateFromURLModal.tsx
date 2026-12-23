@@ -121,7 +121,7 @@ export function ImportTemplateFromURLModal({ onPreview, onCancel }: Props) {
                             id="import-url-error"
                             data-testid="import-url-error"
                             role="alert"
-                            className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] text-red-200 break-all"
+                            className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] text-red-700 dark:text-red-200 break-all"
                         >
                             {error}
                         </div>

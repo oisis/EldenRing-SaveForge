@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Bind dark: to the theme picked in the app (data-theme on <html>), not to the
+   OS appearance. Golden is a dark theme, so it uses the same variants. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-theme="golden"], [data-theme="golden"] *));
+
 @theme {
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));

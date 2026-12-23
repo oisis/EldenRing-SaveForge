@@ -76,7 +76,7 @@ interface GroupMeta {
 const GROUP_META: Record<GroupId, GroupMeta> = {
     invader: {
         label: 'Reds / Invader', icon: '⚔', desc: 'Red invasion matchmaking speed (Bloody / Recusant Finger)',
-        titleClassName: 'text-red-800 dark:text-red-700',
+        titleClassName: 'text-red-800 dark:text-red-400',
         sliders: INVADER_SLIDERS,
         fasterKey: 'faster-reds', fasterLabel: 'Faster',
         aggressiveKey: 'aggressive-reds', aggressiveLabel: 'Aggressive',
@@ -97,7 +97,7 @@ const GROUP_META: Record<GroupId, GroupMeta> = {
     },
     hunter: {
         label: 'Hunter / Ring Search', icon: '🛡', desc: 'Blue/White Cipher Ring matchmaking — controls both being summoned as a Hunter and summoning Hunters for help',
-        titleClassName: 'text-blue-800 dark:text-blue-700',
+        titleClassName: 'text-blue-800 dark:text-blue-400',
         sliders: HUNTER_SLIDERS,
         fasterKey: 'faster-hunter', fasterLabel: 'Better',
         aggressiveKey: 'aggressive-hunter', aggressiveLabel: 'Aggressive',

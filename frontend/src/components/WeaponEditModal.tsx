@@ -362,7 +362,7 @@ export function WeaponEditModal({ charIndex, item, source, onClose, workspace, w
             available: { label: 'Available', cls: 'bg-green-500/15 text-black border-green-500/30' },
             in_use: { label: 'In use', cls: 'bg-red-200 text-black border-red-300' },
             missing: { label: 'Missing', cls: 'bg-muted/30 text-muted-foreground border-border/40' },
-            conflict: { label: 'Conflict', cls: 'bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30' },
+            conflict: { label: 'Conflict', cls: 'bg-red-500/15 text-red-800 dark:text-red-300 border-red-500/30' },
         };
         const m = map[status];
         return (
@@ -375,7 +375,7 @@ export function WeaponEditModal({ charIndex, item, source, onClose, workspace, w
     const compatBadge = (compat: AoWCompatStatus) => {
         if (compat === 'compatible') return null;
         const map: Record<Exclude<AoWCompatStatus, 'compatible'>, { label: string; cls: string }> = {
-            incompatible: { label: 'Incompatible', cls: 'bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/30' },
+            incompatible: { label: 'Incompatible', cls: 'bg-red-500/10 text-black dark:text-red-100 border-red-500/30' },
             unknown: { label: 'Unknown', cls: 'bg-muted/30 text-muted-foreground border-border/40' },
         };
         const m = map[compat];

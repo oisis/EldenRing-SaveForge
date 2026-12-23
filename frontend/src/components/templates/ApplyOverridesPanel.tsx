@@ -519,7 +519,7 @@ export function ApplyOverridesPanel({
             <div
                 data-testid="apply-overrides-panel"
                 data-state="invalid-json"
-                className="px-3 py-3 text-[11px] text-red-300"
+                className="px-3 py-3 text-[11px] text-red-700 dark:text-red-300"
             >
                 Could not parse template JSON — overrides cannot be edited.
             </div>
@@ -684,7 +684,7 @@ function ProfileGrid({
                                 {error && (
                                     <div
                                         data-testid={`apply-overrides-profile-error-${meta.key}`}
-                                        className="text-red-300"
+                                        className="text-red-700 dark:text-red-300"
                                     >
                                         {error}
                                     </div>
@@ -924,7 +924,7 @@ export function ApplyOverridesModal({
                         </div>
                     )}
                     {contextError && (
-                        <div data-testid="apply-overrides-context-error" className="text-[11px] text-red-300">
+                        <div data-testid="apply-overrides-context-error" className="text-[11px] text-red-700 dark:text-red-300">
                             {contextError}
                         </div>
                     )}

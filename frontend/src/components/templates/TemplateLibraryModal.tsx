@@ -569,7 +569,7 @@ export function TemplateLibraryModal({
                                                         data-testid="library-delete"
                                                         disabled={busy}
                                                         onClick={() => onDelete(entry)}
-                                                        className="px-2 py-1 text-[10px] font-black uppercase tracking-wider rounded border border-red-700/60 text-red-300 hover:bg-red-900/30 disabled:opacity-40"
+                                                        className="px-2 py-1 text-[10px] font-black uppercase tracking-wider rounded border border-red-700/60 text-red-800 dark:text-red-300 hover:bg-red-500/20 dark:hover:bg-red-900/30 disabled:opacity-40"
                                                     >
                                                         Delete
                                                     </button>

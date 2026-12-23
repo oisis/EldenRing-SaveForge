@@ -134,7 +134,7 @@ export function WeaponLevelOverridePanel({ onChange, disabled }: WeaponLevelOver
                     </div>
                     {hasInvalid && (
                         <p
-                            className="text-[10px] text-red-400"
+                            className="text-[10px] text-red-700 dark:text-red-400"
                             data-testid="apply-overrides-weapon-error"
                         >
                             {requiresOne

@@ -632,7 +632,7 @@ export function SettingsTab({
                                 type="button"
                                 onClick={() => void exportDiagnosticLog('previous_unclosed')}
                                 disabled={diagnosticExportScope !== null}
-                                className="flex items-center gap-2 px-3 py-2 rounded bg-amber-500/10 border border-amber-500/50 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 transition-all text-[9px] font-black uppercase tracking-widest disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="flex items-center gap-2 px-3 py-2 rounded bg-amber-500/10 border border-amber-500/50 text-amber-800 dark:text-amber-400 hover:bg-amber-500/20 transition-all text-[9px] font-black uppercase tracking-widest disabled:opacity-50 disabled:cursor-not-allowed"
                                 title={`Previous session has ${diagnosticRecovery.recordCount} records and did not close cleanly`}
                             >
                                 {diagnosticExportScope === 'previous_unclosed' ? 'Exporting…' : 'Export previous unclosed log'}
@@ -640,7 +640,7 @@ export function SettingsTab({
                         )}
                     </div>
                     {diagnosticRecovery?.hasUnclosedSession && (
-                        <p className="text-[9px] leading-relaxed text-amber-600 dark:text-amber-400">
+                        <p className="text-[9px] leading-relaxed text-amber-800 dark:text-amber-400">
                             A previous diagnostic session did not close cleanly ({diagnosticRecovery.recordCount} records). This can indicate a crash or a forced quit.
                         </p>
                     )}
