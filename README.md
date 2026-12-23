@@ -30,6 +30,7 @@
 - Add weapons, armor, talismans, spells and other items from a searchable database of about 3,000 entries with icons, then set upgrades, affinities and Ashes of War.
 - Change attributes, level, runes, NG+ cycle and starting class, or pick one of 20 ready-made looks.
 - Reveal the map and unlock Sites of Grace, Summoning Pools, gestures and cookbooks, including Shadow of the Erdtree.
+- Kill a boss or bring one back in any of 211 fights, with the same story progress and unlocks the game would set.
 - On PS4 / PS5 saves, pick the colours of cooperators, invaders and Hunters, set the camera distance and height, and cut the wait after death and on the world map.
 - Convert a PS4 save to PC or a PC save to PS4.
 - Scan a save for inventory problems and repair the ones SaveForge knows how to fix.
@@ -146,7 +147,8 @@ Playing online with an edited save can get your account banned. SaveForge starts
 
 **World**
 - Map reveal, map fragments, fog-of-war controls, DLC cover-layer handling
-- Sites of Grace, Summoning Pools, Colosseums, bosses, invasion regions, and quest progress
+- Sites of Grace, Summoning Pools, Colosseums, invasion regions, and quest progress
+- Kill and Respawn for 211 boss fights, with a search field and bulk actions
 - Unlocks for gestures, cookbooks, bell bearings, and whetblades
 - Bulk actions with safety prompts where edits can affect online state
 

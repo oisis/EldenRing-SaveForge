@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.10.0] - 2026-12-23
 
 ### fix(world): killed bosses are dead in the game
 
@@ -54,6 +54,12 @@ message now says why and that switching other options back frees no space.
 
 Editing network parameters in a PS4 save with an older regulation wrote a cut-off
 compressed stream and a wrong header. Both now match what the game writes.
+
+### fix(ui): make text colours follow the theme picked in the app
+
+Some labels and error messages took their colour from the system's light or dark
+mode, so they were hard to read when the app used another theme. They now follow
+the app's theme, and the weakest colours have more contrast.
 
 ## [1.9.0] - 2026-12-22
 
