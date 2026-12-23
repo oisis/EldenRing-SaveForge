@@ -2,6 +2,59 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### fix(world): killed bosses are dead in the game
+
+Killing a boss in the Bosses section set one flag, and the boss was still standing
+in its arena. A kill now writes all the flags the game writes: the arena, the
+story, quest steps, unlocks and the reward. Respawn clears only what brings the
+boss back and keeps rewards and quest progress. Patches and Leda's group are also
+quest characters, so their respawn undoes their death in the quest as well.
+
+The flags come from the game itself. Every boss was killed in version 1.17.2,
+offline, and the event flags were compared before and after.
+
+The reward is marked as taken, as in the game, but the item is not added. Add it
+in the Item Database tab.
+
+A boss killed with an older SaveForge is shown as "Incomplete". Kill or respawn it
+to repair it.
+
+### feat(world): all 211 boss fights in the Bosses section
+
+The list grew from 110 to 211 fights, among them the open-world, evergaol and
+night bosses. There is a search field for names and regions. Kill All and Respawn
+All are one undo step. The app asks before Maliketh's death, because it turns
+Leyndell into the Ashen Capital for good.
+
+### feat(regulation): choose the colours of other players
+
+Advanced has a new Player Colours tab for PS4 / PS5 saves. Cooperators, invaders
+and Hunters each get their own colour: the game's default, green, grey, turquoise,
+pink or yellow. Green, turquoise and yellow have been checked in game, on PC, and
+none of the colours on a console.
+
+### feat(regulation): wait less and move the camera
+
+The new Quality of Life tab in Advanced, also for PS4 / PS5 saves, can shorten
+the screen after death, show your map markers on the compass from 150 m, speed
+up the world map, let you walk through spirit ashes sooner and show spirit ashes
+in their own colours. Sliders set the camera distance, height and field of view,
+separately on foot and on Torrent. The sliders on foot also move the camera in
+boss fights. Every option can go back to the game's default. Each option has been
+checked in game, on PC, but not every value, and none on a console.
+
+### fix(regulation): explain a save without free space
+
+When a network preset, a colour or a setting no longer fits in the save, the
+message now says why and that switching other options back frees no space.
+
+### fix(regulation): write older PS4 regulations the way the game does
+
+Editing network parameters in a PS4 save with an older regulation wrote a cut-off
+compressed stream and a wrong header. Both now match what the game writes.
+
 ## [1.9.0] - 2026-12-22
 
 ### feat(templates): share a whole character or any part of it

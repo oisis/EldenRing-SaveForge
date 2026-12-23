@@ -30,6 +30,7 @@
 - Add weapons, armor, talismans, spells and other items from a searchable database of about 3,000 entries with icons, then set upgrades, affinities and Ashes of War.
 - Change attributes, level, runes, NG+ cycle and starting class, or pick one of 20 ready-made looks.
 - Reveal the map and unlock Sites of Grace, Summoning Pools, gestures and cookbooks, including Shadow of the Erdtree.
+- On PS4 / PS5 saves, pick the colours of cooperators, invaders and Hunters, set the camera distance and height, and cut the wait after death and on the world map.
 - Convert a PS4 save to PC or a PC save to PS4.
 - Scan a save for inventory problems and repair the ones SaveForge knows how to fix.
 
@@ -154,6 +155,12 @@ Playing online with an edited save can get your account banned. SaveForge starts
 - Vanilla, Faster/Better, and Aggressive group presets from backend-defined values
 - Manual sliders with validation and in-app activation instructions
 - Dangerous networking operations are labelled and gated by the active safety profile
+
+**Advanced / Player Colours and Quality of Life (PS4 / PS5 saves)**
+- Separate colours for cooperators, invaders and Hunters: the game's default, green, grey, turquoise, pink or yellow
+- Faster respawn, longer compass range, faster world map, walking through spirit ashes sooner and natural spirit ash colours, each with its own switch
+- Camera distance, height and field of view, separately on foot and on Torrent
+- Ban-risk notice and activation steps in both tabs
 
 **Templates**
 - Global Templates library for reusable build templates

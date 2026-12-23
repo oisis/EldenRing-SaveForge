@@ -21,7 +21,7 @@
 ### v0.3–v0.4 — Event Flags & World State
 - Event Flags parser (~840 precomputed + BST fallback for 14.7M flags)
 - NPC Quest State Editor (36 NPCs, step-by-step progression)
-- Boss Kill / Respawn Manager (~120 bosses, single defeat flag)
+- Boss Kill / Respawn Manager (211 encounters, full flag set measured in the game, one undo step for bulk actions, [spec/38](spec/38-boss-multiflag.md))
 - Sites of Grace toggle (~460 graces), Unlock All with boss arena filter
 - Map Exploration & Fog of War removal (unique feature — no other editor touches FoW)
 - Summoning Pools (165), Colosseums (3), Invasion Regions (78 IDs via RebuildSlot)
@@ -82,6 +82,15 @@
 - Remote and local saves are never overwritten without a backup
 - PC saves with wrong checksums load with a warning, truncated ones are refused → spec/01
 - Templates can hold a whole character, the inventory, the storage or the equipped build → spec/56
+
+### Player Colours — tint of cooperators, invaders and Hunters (PS4 / PS5)
+- **Advanced → Player Colours**: six colours per role, written to `PhantomParam` rows 61, 60 and 70 with `core.PatchPlayerColour`; only six bytes per role change, and network presets are kept → spec/57
+- ⚠️ Green, turquoise and yellow checked in game on PC, one per role; not on a console → spec/57
+
+### Quality of Life — shorter waiting and camera (PS4 / PS5)
+- **Advanced → Quality of Life**: faster respawn, longer compass range for map markers, faster world map, walking through spirit ashes, natural spirit ash colours, and camera distance, height and field of view on foot and on Torrent, written with `core.PatchQualityOfLife` → spec/58
+- ⚠️ Partly checked in game on PC, not on a console; the open items are listed in spec/58
+- Not started: fast travel out of dungeons. It does not fit in the save next to the other changes yet
 
 ### Sort Order — per-tile Weapon Edit Modal
 - **Weapon edit icon on weapon tiles** — red top-left icon in Sort Order → Weapons grid for Inventory and Storage; opens a per-weapon modal without leaving the tab
@@ -253,10 +262,6 @@ Export/import stats + inventory + storage + appearance to portable `.preset.json
 Replaces disabled `App.ImportCharacter`. Community build sharing.
 **Design:** [spec/37](spec/37-character-presets.md) | **Effort:** 10-14h (Phase 1+2 MVP)
 
-### 🟡 Boss Kill — multi-flag rework
-Current single-flag approach grants runes but boss remains alive. Needs arena state + quest progression + grace activation flags per boss.
-**Design:** [spec/38](spec/38-boss-multiflag.md) | **Reference:** `tmp/repos/er-save-manager/src/er_save_manager/data/boss_data.py` (208 bosses)
-
 ### 🟡 DB Cleanup — cut-content, multiplayer dedup, error items
 Fix `[ERROR]` items in-game, remove empty flask duplicates, dedup multiplayer active/inactive states, flag uncertain cut-content.
 **Design:** [spec/40](spec/40-db-cleanup-plan.md) | **Effort:** 4-6 iterations
@@ -361,7 +366,7 @@ War-Dead Catacombs (requires Radahn defeat), 3 DLC catacombs (m61 tiles, `20{col
 |-----|--------|-----|
 | Summoning Pools — wrong flag IDs post-patch v1.12 | **fix ready** | [spec/42](spec/42-summoning-pools-bug.md) |
 | Colosseum toggle — no visible in-game effect (may need online mode) | unverified | — |
-| Boss Kill single-flag — grants runes but boss alive | planned fix | [spec/38](spec/38-boss-multiflag.md) |
+| Boss Kill set only the 9xxx flag, so the boss stayed alive | ✅ fixed | [spec/38](spec/38-boss-multiflag.md) |
 | Grace toggle — map visible but not fast-travel activated | known limitation | — |
 | Leyndell graces — Royal Capital and Ashen Capital phases mixed into one list | ✅ fixed | — |
 | Phantom/duplicate character slot + in-place delete (no shift) | ✅ fixed (PS4-verified) | CHANGELOG |

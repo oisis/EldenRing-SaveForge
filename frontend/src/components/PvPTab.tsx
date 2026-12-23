@@ -2,12 +2,14 @@ import {useState} from 'react';
 import {NetworkTab} from './NetworkTab';
 import {PresetsTab} from './PresetsTab';
 import {SuperMerchantTab} from './SuperMerchantTab';
+import {PlayerColoursTab} from './PlayerColoursTab';
+import {QualityOfLifeTab} from './QualityOfLifeTab';
 import type {PvPOptions} from '../App';
 
 // Feature flag — set to true when Presets feature is ready for release.
 const ENABLE_ADVANCED_PRESETS = false;
 
-type PvPSubTab = 'presets' | 'network' | 'super merchant';
+type PvPSubTab = 'presets' | 'network' | 'super merchant' | 'player colours' | 'quality of life';
 
 interface PvPTabProps {
     charIdx: number;
@@ -19,7 +21,7 @@ interface PvPTabProps {
 
 export function PvPTab({charIdx, platform, pvpOpts: _pvpOpts, onPvpOptsChange: _onPvpOptsChange, onMutate}: PvPTabProps) {
     const [subTab, setSubTab] = useState<PvPSubTab>('network');
-    const visibleTabs = (['network', 'super merchant', ...(ENABLE_ADVANCED_PRESETS ? ['presets'] : [])] as PvPSubTab[]);
+    const visibleTabs = (['network', 'super merchant', 'player colours', 'quality of life', ...(ENABLE_ADVANCED_PRESETS ? ['presets'] : [])] as PvPSubTab[]);
     const activeTab: PvPSubTab = visibleTabs.includes(subTab) ? subTab : 'network';
 
     return (
@@ -47,6 +49,16 @@ export function PvPTab({charIdx, platform, pvpOpts: _pvpOpts, onPvpOptsChange: _
             )}
             {activeTab === 'super merchant' && (
                 <SuperMerchantTab platform={platform} />
+            )}
+            {activeTab === 'player colours' && (
+                <div className="flex-1 overflow-y-auto custom-scrollbar pr-2">
+                    <PlayerColoursTab platform={platform} />
+                </div>
+            )}
+            {activeTab === 'quality of life' && (
+                <div className="flex-1 overflow-y-auto custom-scrollbar pr-2">
+                    <QualityOfLifeTab platform={platform} />
+                </div>
             )}
         </div>
     );

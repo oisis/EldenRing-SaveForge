@@ -286,7 +286,7 @@ export function ImportTemplatePreviewModal({
                                         <>
                                             <div
                                                 data-testid="import-preview-items-apply-supported"
-                                                className="text-[10px] text-emerald-300/90"
+                                                className="text-[10px] text-emerald-300/90 in-data-[theme=light]:text-emerald-800"
                                             >
                                                 {replaceItems
                                                     ? 'Items: apply supported (replace).'
@@ -308,7 +308,7 @@ export function ImportTemplatePreviewModal({
                                     {isLayoutOnly && (
                                         <div
                                             data-testid="import-preview-layout-reorder-only"
-                                            className="text-[10px] text-emerald-300/90 space-y-0.5"
+                                            className="text-[10px] text-emerald-300/90 in-data-[theme=light]:text-emerald-800 space-y-0.5"
                                         >
                                             <div>Layout apply is reorder-only.</div>
                                             <div className="text-muted-foreground">
@@ -349,7 +349,7 @@ export function ImportTemplatePreviewModal({
                             <li>AoW assignments: <span className="font-bold">{summary?.aowAssignments ?? 0}</span></li>
                             <li>
                                 Status:{' '}
-                                <span className={report.ok ? 'text-green-300 font-bold' : 'text-red-300 font-bold'}>
+                                <span className={report.ok ? 'text-green-300 in-data-[theme=light]:text-green-800 font-bold' : 'text-red-300 in-data-[theme=light]:text-red-800 font-bold'}>
                                     {report.ok ? 'OK' : 'Blocked'}
                                 </span>
                             </li>
@@ -359,7 +359,7 @@ export function ImportTemplatePreviewModal({
                     {/* Errors */}
                     {errors.length > 0 && (
                         <section data-testid="import-preview-errors" aria-label="Errors">
-                            <h3 className="text-[10px] font-bold uppercase tracking-wider text-red-300 mb-1">
+                            <h3 className="text-[10px] font-bold uppercase tracking-wider text-red-300 in-data-[theme=light]:text-red-800 mb-1">
                                 Errors ({errors.length}) — must be fixed before import
                             </h3>
                             <ul className="space-y-1">
@@ -368,7 +368,7 @@ export function ImportTemplatePreviewModal({
                                         key={`err-${i}`}
                                         data-testid="import-preview-error"
                                         data-code={e.code}
-                                        className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-red-200"
+                                        className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1 text-red-200 in-data-[theme=light]:text-red-800"
                                     >
                                         <div className="font-bold">{e.code}</div>
                                         <div>{e.message}</div>
@@ -481,7 +481,7 @@ export function ImportTemplatePreviewModal({
                             }
                             className={`px-3 py-1 text-[10px] font-black uppercase tracking-wider rounded transition-all ${
                                 v2OverridesEnabled
-                                    ? 'border border-green-700/70 text-green-200 hover:bg-green-900/30'
+                                    ? 'border border-green-700/70 text-green-200 in-data-[theme=light]:text-green-800 hover:bg-green-900/30 in-data-[theme=light]:hover:bg-green-700/10'
                                     : 'opacity-40 cursor-not-allowed border border-border/60 text-muted-foreground'
                             }`}
                         >

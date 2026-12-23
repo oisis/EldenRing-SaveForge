@@ -170,7 +170,13 @@ export function GetNetworkPreset(arg1:string):Promise<core.NetworkParamValues>;
 
 export function GetPhysickEligibleItems():Promise<Array<db.ItemEntry>>;
 
+export function GetPlayerColour(arg1:string):Promise<string>;
+
+export function GetPlayerColourPalette(arg1:string):Promise<Array<core.SummonColour>>;
+
 export function GetPouchEligibleItems():Promise<Array<db.ItemEntry>>;
+
+export function GetQualityOfLife():Promise<core.QualityOfLife>;
 
 export function GetQuestNPCs():Promise<Array<string>>;
 
@@ -195,6 +201,10 @@ export function GetStartingClasses():Promise<Array<db.ClassStats>>;
 export function GetSteamIDString():Promise<string>;
 
 export function GetStorageOrder(arg1:number,arg2:string):Promise<Array<application.InventoryOrderItem>>;
+
+export function GetSummonColour():Promise<string>;
+
+export function GetSummonColourPalette():Promise<Array<core.SummonColour>>;
 
 export function GetSummoningPools(arg1:number):Promise<Array<db.SummoningPoolEntry>>;
 
@@ -322,6 +332,8 @@ export function SetBellBearingUnlocked(arg1:number,arg2:number,arg3:boolean):Pro
 
 export function SetBossDefeated(arg1:number,arg2:number,arg3:boolean):Promise<void>;
 
+export function SetBossesDefeated(arg1:number,arg2:Array<number>,arg3:boolean):Promise<void>;
+
 export function SetCharacterGender(arg1:number,arg2:number):Promise<void>;
 
 export function SetColosseumUnlocked(arg1:number,arg2:number,arg3:boolean):Promise<void>;
@@ -342,6 +354,10 @@ export function SetNetworkParams(arg1:core.NetworkParamValues):Promise<void>;
 
 export function SetOwnedWeaponLevels(arg1:number,arg2:number,arg3:number):Promise<number>;
 
+export function SetPlayerColour(arg1:string,arg2:string):Promise<void>;
+
+export function SetQualityOfLife(arg1:core.QualityOfLifeChange):Promise<void>;
+
 export function SetQuestStep(arg1:number,arg2:string,arg3:number):Promise<void>;
 
 export function SetRegionUnlocked(arg1:number,arg2:number,arg3:boolean):Promise<void>;
@@ -351,6 +367,8 @@ export function SetSlotActivity(arg1:number,arg2:boolean):Promise<void>;
 export function SetSpectralSteedAttire(arg1:number,arg2:number):Promise<void>;
 
 export function SetSteamIDFromString(arg1:string):Promise<void>;
+
+export function SetSummonColour(arg1:string):Promise<void>;
 
 export function SetSummoningPoolActivated(arg1:number,arg2:number,arg3:boolean):Promise<void>;
 

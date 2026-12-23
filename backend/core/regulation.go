@@ -3,10 +3,12 @@ package core
 import (
 	"bytes"
 	"compress/flate"
+	"compress/zlib"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/md5"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -493,6 +495,58 @@ func ValidateNetworkParams(p NetworkParamValues) error {
 	return nil
 }
 
+// ps4Regulation is the unpacked regulation of a PS4 / PS5 save.
+type ps4Regulation struct {
+	blob      []byte
+	bnd4      []byte
+	iv        []byte
+	dcxFormat string
+}
+
+// openPS4Regulation unpacks UserData11 and rejects PC saves. feature names the
+// setting in that rejection.
+func openPS4Regulation(ud11 []byte, feature string) (*ps4Regulation, error) {
+	if ud11RegulationOffset(ud11) != ud11UnkSize {
+		return nil, fmt.Errorf("%s is supported on PS4 / PS5 saves only, this is a PC save", feature)
+	}
+
+	blob, iv, dcxFormat, err := extractRegulation(ud11)
+	if err != nil {
+		return nil, fmt.Errorf("extract regulation: %w", err)
+	}
+	bnd4, err := decompressDCX(blob, dcxFormat)
+	if err != nil {
+		return nil, fmt.Errorf("decompress DCX: %w", err)
+	}
+	return &ps4Regulation{blob, bnd4, iv, dcxFormat}, nil
+}
+
+// findParamRowOffset returns the BND4 offset of one row of a PARAM table and
+// rejects every unexpected layout of that table.
+func findParamRowOffset(bnd4 []byte, fileName, paramType string, rowSize int, rowID int32) (int, error) {
+	table := strings.TrimSuffix(fileName, ".param")
+	tbl, err := parseParamTable(bnd4, fileName, paramType, rowSize)
+	if errors.Is(err, errUnsupportedShopRegulation) {
+		return 0, fmt.Errorf("unsupported regulation: %s has an unexpected type or layout", fileName)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("find %s: %w", table, err)
+	}
+
+	index := slices.Index(tbl.order, rowID)
+	if index < 0 {
+		return 0, fmt.Errorf("unsupported regulation: %s has no row %d", fileName, rowID)
+	}
+
+	paramOff, _, err := findParamEntryInBND4(bnd4, fileName)
+	if err != nil {
+		return 0, fmt.Errorf("find %s: %w", table, err)
+	}
+	// parseParamTable guarantees that the rows are stored back to back.
+	firstRowOff := int(binary.LittleEndian.Uint64(bnd4[paramOff+paramRowEntryOff+8:]))
+	return paramOff + firstRowOff + index*rowSize, nil
+}
+
 // PatchNetworkParams modifies NetworkParam in UserData11 and returns the patched UserData11.
 func PatchNetworkParams(ud11 []byte, patch NetworkParamValues) ([]byte, error) {
 	if err := ValidateNetworkParams(patch); err != nil {
@@ -548,10 +602,20 @@ func PatchNetworkParams(ud11 []byte, patch NetworkParamValues) ([]byte, error) {
 	binary.LittleEndian.PutUint32(d[offsetVisitorTimeOutTime:], math.Float32bits(patch.VisitorTimeOutTime))
 	binary.LittleEndian.PutUint32(d[offsetVisitorDownloadSpan:], math.Float32bits(patch.VisitorDownloadSpan))
 
+	firstBND4 := paramOffset + rowDataOffset + offsetSummonTimeoutTime
+	lastBND4 := paramOffset + rowDataOffset + offsetVisitorDownloadSpan + 3
+	return repackRegulation(ud11, regBlob, bnd4Data, iv, dcxFormat, firstBND4, lastBND4)
+}
+
+// repackRegulation puts a modified BND4 archive back into a copy of UserData11.
+// regBlob, iv and dcxFormat come from extractRegulation on the same ud11;
+// firstBND4 and lastBND4 are the first and last changed BND4 offsets.
+func repackRegulation(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string, firstBND4, lastBND4 int) ([]byte, error) {
 	regStart := ud11RegulationOffset(ud11)
 	originalCiphertextLen := len(ud11) - regStart - 16
 
 	var newRegBlob []byte
+	var err error
 	// PS4 saves have no MD5 prefix (regStart == ud11UnkSize), so any recompression of the
 	// ZSTD frame produces different ciphertext that PS4 rejects. Use the rawblock approach:
 	// replace only the ZSTD block(s) containing the patched fields with Raw blocks,
@@ -560,9 +624,11 @@ func PatchNetworkParams(ud11 []byte, patch NetworkParamValues) ([]byte, error) {
 	// PC saves carry a 16-byte MD5 prefix covering the entire regulation blob; we
 	// recalculate the MD5 below, so any valid recompression is accepted on PC.
 	if dcxFormat == dcxFormatZSTD && regStart == ud11UnkSize {
-		firstBND4 := paramOffset + rowDataOffset + offsetSummonTimeoutTime
-		lastBND4 := paramOffset + rowDataOffset + offsetVisitorDownloadSpan + 3
 		newRegBlob, err = patchZSTDStreamRawBlock(regBlob, bnd4Data, firstBND4, lastBND4)
+		if errors.Is(err, errRegulationNoRoom) {
+			return nil, fmt.Errorf("the save has no room left for this many game data changes, "+
+				"and setting other options back does not free space: %w", err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("rawblock patch: %w", err)
 		}
@@ -713,6 +779,8 @@ func decompressDCX(dcxData []byte, format string) ([]byte, error) {
 		if len(compressed) < 2 {
 			return nil, fmt.Errorf("DFLT compressed data too short")
 		}
+		// Raw deflate past the zlib header, not zlib.NewReader: saves written by
+		// earlier releases have no Adler-32 trailer and must still open.
 		reader := flate.NewReader(bytes.NewReader(compressed[2:]))
 		defer reader.Close()
 		result, err := io.ReadAll(reader)
@@ -740,17 +808,16 @@ func compressDCX(bnd4Data []byte, format string) ([]byte, error) {
 
 	case dcxFormatDFLT:
 		var buf bytes.Buffer
-		// Write 2-byte zlib header (0x78 0x9C = default compression)
-		buf.Write([]byte{0x78, 0x9C})
-		writer, err := flate.NewWriter(&buf, flate.DefaultCompression)
+		// The game's own stream uses best compression (header 0x78 0xDA).
+		writer, err := zlib.NewWriterLevel(&buf, zlib.BestCompression)
 		if err != nil {
-			return nil, fmt.Errorf("deflate writer: %w", err)
+			return nil, fmt.Errorf("zlib writer: %w", err)
 		}
 		if _, err := writer.Write(bnd4Data); err != nil {
-			return nil, fmt.Errorf("deflate write: %w", err)
+			return nil, fmt.Errorf("zlib write: %w", err)
 		}
 		if err := writer.Close(); err != nil {
-			return nil, fmt.Errorf("deflate close: %w", err)
+			return nil, fmt.Errorf("zlib close: %w", err)
 		}
 		compressed = buf.Bytes()
 
@@ -785,7 +852,7 @@ func compressDCX(bnd4Data []byte, format string) ([]byte, error) {
 		binary.BigEndian.PutUint32(dcx[64:68], 0x00010100)
 	case dcxFormatDFLT:
 		dcx[48] = 9  // compression level
-		dcx[52] = 15 // window bits
+		dcx[56] = 15 // window bits
 		binary.BigEndian.PutUint32(dcx[64:68], 0x00010100)
 	}
 
@@ -804,6 +871,9 @@ func compressDCX(bnd4Data []byte, format string) ([]byte, error) {
 // zstdDecompBlockSize is the decompressed size of each ZSTD block in FromSoftware's
 // regulation.bin. FromSoftware encodes with FLUSH_BLOCK every 64 KB of plaintext.
 const zstdDecompBlockSize = 64 * 1024
+
+// errRegulationNoRoom lets repackRegulation explain a full save to the player.
+var errRegulationNoRoom = errors.New("patched regulation does not fit in the save")
 
 // patchZSTDStreamRawBlock replaces the ZSTD block(s) covering the BND4 byte range
 // [firstPatchedBND4Offset, lastPatchedBND4Offset] with Raw blocks carrying the
@@ -854,7 +924,7 @@ func patchZSTDStreamRawBlock(regBlob, bnd4 []byte, firstPatchedBND4Offset, lastP
 			}
 			newDCX = append(newDCX, stream[blocks[last].streamEnd:]...)
 			if len(newDCX) > len(regBlob) {
-				return nil, fmt.Errorf("patched regulation does not fit in the save")
+				return nil, errRegulationNoRoom
 			}
 			binary.BigEndian.PutUint32(newDCX[32:36], uint32(len(newDCX)-76))
 			if decoded, err := decompressDCX(newDCX, dcxFormatZSTD); err == nil && bytes.Equal(decoded, bnd4) {
@@ -926,7 +996,7 @@ func findParamEntryInBND4(bnd4 []byte, name string) (dataOffset int, size int, e
 			compSize := int(binary.LittleEndian.Uint64(bnd4[entryOff+8 : entryOff+16]))
 			dataOff := int(binary.LittleEndian.Uint32(bnd4[entryOff+24 : entryOff+28]))
 
-			if dataOff < 0 || compSize < 0 || dataOff+compSize > len(bnd4) {
+			if dataOff > len(bnd4) || compSize < 0 || compSize > len(bnd4)-dataOff {
 				// Bounds message keeps the historical short form ("NetworkParam", not
 				// "NetworkParam.param") so the Network contract stays unchanged.
 				return 0, 0, fmt.Errorf("%s data exceeds BND4 bounds", strings.TrimSuffix(name, ".param"))
