@@ -1,7 +1,7 @@
 # 57 — Player Colours
 
 > **Type**: Design doc
-> **Status**: ⚠️ Implemented, not yet confirmed in game
+> **Status**: ⚠️ Implemented, partly confirmed in game on PC 1.17.2
 > **Scope**: Colours of cooperators, invaders and Hunters, stored in `PhantomParam.param` inside `regulation.bin`. PS4 / PS5 saves only.
 
 ## Overview
@@ -64,10 +64,18 @@ tab reads it from there. Any other value in a row is reported as `custom`.
 Use the same steps as for the network parameters: load any character, exit to the
 main menu without closing the game, then load a character again.
 
+## Confirmed in game
+
+On PC 1.17.2, offline, with the row forced on the player's own character: the default
+orange, red and blue, green for cooperators, turquoise for invaders and yellow for
+Hunters.
+
 ## Not verified
 
-- Whether the game shows the colours, and how each one looks in its lighting.
-  The shared colours are starting values.
+- Grey and pink, and the other combinations of role and colour. The shared colours
+  are starting values.
+- How the colours look on other players in an online session.
+- Nothing was checked on a console.
 - Whether the red sign on the ground changes together with the duelist.
 - Ban risk. The change is cosmetic, but it edits the same file as the network
   parameters and could be detected.

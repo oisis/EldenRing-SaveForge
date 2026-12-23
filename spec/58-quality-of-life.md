@@ -125,8 +125,11 @@ main menu without closing the game, then load a character again.
 ## Confirmed in game
 
 On PC 1.17.2: the faster world map, camera distance on foot, camera height on foot
-and on Torrent, camera distance on Torrent, the compass range for map markers, the
-spirit ash colours and the faster respawn (the screen went dark 2.8 s sooner).
+and on Torrent, camera distance on Torrent, the field of view on foot (56) and on
+Torrent (43), the compass range for map markers, the spirit ash colours, the faster
+respawn (the screen went dark 2.8 s sooner) and walking through spirit ashes. With
+the default value the character stood against a wolf for 0.4 to 0.5 s; with 0.1 s it
+went through almost at once.
 
 Enemy cameras were checked near the Tree Sentinel only. With foot distance 8 the
 camera on Torrent was normal again, and the camera on foot was farther in the boss
@@ -136,8 +139,6 @@ on.
 
 ## Not verified
 
-- Walking through spirit ashes.
-- Field of view alone, on foot and on Torrent.
 - Cameras of other enemies and bosses.
 - Nothing was checked on a console.
 - Ban risk. The settings edit the same file as the network parameters and could

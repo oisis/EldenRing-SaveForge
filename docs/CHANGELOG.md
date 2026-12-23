@@ -32,7 +32,8 @@ Leyndell into the Ashen Capital for good.
 
 Advanced has a new Player Colours tab for PS4 / PS5 saves. Cooperators, invaders
 and Hunters each get their own colour: the game's default, green, grey, turquoise,
-pink or yellow. The colours have not been checked in game yet.
+pink or yellow. Green, turquoise and yellow have been checked in game, on PC, and
+none of the colours on a console.
 
 ### feat(regulation): wait less and move the camera
 
@@ -41,8 +42,8 @@ the screen after death, show your map markers on the compass from 150 m, speed
 up the world map, let you walk through spirit ashes sooner and show spirit ashes
 in their own colours. Sliders set the camera distance, height and field of view,
 separately on foot and on Torrent. The sliders on foot also move the camera in
-boss fights. Every option can go back to the game's default. Only some of the
-values have been checked in game, on PC, and none on a console.
+boss fights. Every option can go back to the game's default. Each option has been
+checked in game, on PC, but not every value, and none on a console.
 
 ### fix(regulation): explain a save without free space
 
