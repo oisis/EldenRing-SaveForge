@@ -24,6 +24,7 @@ var playerColourJournals = map[string]playerColourJournal{
 	cooperatorRole: {"summon_colour", actionAdvancedSetSummonColour},
 	"invaders":     {"invader_colour", actionAdvancedSetInvaderColour},
 	"hunters":      {"hunter_colour", actionAdvancedSetHunterColour},
+	"own":          {"own_colour", actionAdvancedSetOwnColour},
 }
 
 // label is the name as used in messages.

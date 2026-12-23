@@ -203,3 +203,38 @@ describe('PlayerColoursTab', () => {
         expect(toast.error).not.toHaveBeenCalled();
     });
 });
+
+describe('PlayerColoursTab, your character', () => {
+    const none = { id: 'none', label: 'No glow (default)', edge: [214, 216, 222], front: [0, 0, 0] };
+    const glowLayers = () => document.querySelectorAll('svg g[opacity]');
+
+    it('reads and writes the own role, with no glow as the default', async () => {
+        getPalette.mockResolvedValue([none, green]);
+        getColour.mockResolvedValue('none');
+        await renderLoaded();
+        await switchTo('Your character');
+
+        expect(getPalette).toHaveBeenCalledWith('own');
+        expect(getColour).toHaveBeenCalledWith('own');
+        expect(screen.getByRole('heading', { name: 'Your character' })).toBeTruthy();
+        expect(screen.getByText('Sets the glow of your own character on your screen.')).toBeTruthy();
+        expect(swatch('No glow').textContent).toBe('No glowDefault · In this save');
+        expect(glowLayers()).toHaveLength(0);
+
+        const reset = () => screen.getByRole('button', { name: 'Reset to no glow' }) as HTMLButtonElement;
+        expect(reset().disabled).toBe(true);
+        fireEvent.click(swatch('Green'));
+        expect(glowLayers()).toHaveLength(2);
+        fireEvent.click(reset());
+        expect(glowLayers()).toHaveLength(0);
+        expect(applyButton().disabled).toBe(true);
+
+        fireEvent.click(swatch('Green'));
+        getColour.mockResolvedValue('green');
+        await act(async () => { fireEvent.click(applyButton()); });
+
+        expect(setColour).toHaveBeenCalledWith('own', 'green');
+        expect(toast.success).toHaveBeenCalledWith(
+            'Character colour applied. Use Save As, then load a character, exit to the main menu and load again.');
+    });
+});

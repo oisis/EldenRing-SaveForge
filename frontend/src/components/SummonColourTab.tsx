@@ -33,6 +33,8 @@ interface SummonColourTabProps {
 }
 
 const DEFAULT_LABEL_SUFFIX = ' (default)';
+// The default of a role that has no glow unless one is chosen.
+const NO_GLOW_ID = 'none';
 const NEUTRAL_FIGURE_STROKE = '#6b6f7a';
 
 const BAN_RISK = 'This is a cosmetic change, but it edits the same game data file as the Network tab and could be detected. Use it at your own risk.';
@@ -113,7 +115,7 @@ export function SummonColourTab({platform, role = COOPERATOR_ROLE, roleSwitch}: 
     if (status && !roleSwitch) return message(status);
 
     const dirty = selected !== '' && selected !== saved;
-    const selectedColour = palette.find(c => c.id === selected);
+    const glow = selected === NO_GLOW_ID ? undefined : palette.find(c => c.id === selected);
 
     return (
         <div className="space-y-3 animate-in fade-in duration-200">
@@ -164,7 +166,7 @@ export function SummonColourTab({platform, role = COOPERATOR_ROLE, roleSwitch}: 
                             <button type="button" onClick={() => setSelected(role.defaultColourId)}
                                 disabled={applying || selected === role.defaultColourId}
                                 className="px-4 py-1.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-muted text-foreground border border-border hover:bg-muted/70 active:scale-95 disabled:opacity-50 disabled:pointer-events-none transition-all">
-                                Reset to {role.defaultColourId}
+                                Reset to {role.defaultColourId === NO_GLOW_ID ? 'no glow' : role.defaultColourId}
                             </button>
                             {dirty && <span className="text-[10px] font-bold text-warning-foreground">Unsaved changes</span>}
                         </div>
@@ -174,7 +176,7 @@ export function SummonColourTab({platform, role = COOPERATOR_ROLE, roleSwitch}: 
                 <section className="flex flex-col rounded-lg border border-border bg-muted/10 p-4">
                     <h3 className="text-xs font-black uppercase tracking-[0.15em] text-foreground/80 mb-2.5">Preview</h3>
                     <div className="flex-1 flex items-center justify-center rounded-lg bg-[#14161c] p-2.5">
-                        <FigurePreview colour={selectedColour ? rgb(selectedColour.edge) : null} />
+                        <FigurePreview colour={glow ? rgb(glow.edge) : null} />
                     </div>
                     <p className="text-[10px] text-muted-foreground mt-2">Approximate. The game's lighting changes the shade.</p>
                 </section>

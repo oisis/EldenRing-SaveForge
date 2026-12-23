@@ -235,7 +235,7 @@ describe('PvPTab summon colour sub-tab', () => {
     it('lists it after super merchant and opens it', async () => {
         render(<PvPTab charIdx={0} platform="PS4" pvpOpts={{} as never} onPvpOptsChange={() => {}} />);
         expect(screen.getAllByRole('button').map(b => b.textContent)).toEqual([
-            'network', 'super merchant', 'player colours', 'quality of life',
+            'network', 'super merchant', 'player colours', 'quality of life', 'online world',
         ]);
         expect(screen.getByText('network-stub')).toBeTruthy();
         expect(getColour).not.toHaveBeenCalled();

@@ -168,6 +168,8 @@ export function GetNetworkParams():Promise<core.NetworkParamValues>;
 
 export function GetNetworkPreset(arg1:string):Promise<core.NetworkParamValues>;
 
+export function GetOnlineWorld():Promise<Array<core.QualityOfLifeSwitch>>;
+
 export function GetPhysickEligibleItems():Promise<Array<db.ItemEntry>>;
 
 export function GetPlayerColour(arg1:string):Promise<string>;
@@ -351,6 +353,8 @@ export function SetMapFlag(arg1:number,arg2:number,arg3:boolean):Promise<void>;
 export function SetMapRegionFlags(arg1:number,arg2:number,arg3:boolean):Promise<void>;
 
 export function SetNetworkParams(arg1:core.NetworkParamValues):Promise<void>;
+
+export function SetOnlineWorld(arg1:Record<string, boolean>):Promise<void>;
 
 export function SetOwnedWeaponLevels(arg1:number,arg2:number,arg3:number):Promise<number>;
 
