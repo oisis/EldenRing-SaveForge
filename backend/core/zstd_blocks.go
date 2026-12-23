@@ -3,14 +3,20 @@ package core
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"math/bits"
 	"slices"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // Block-level reader for the ZSTD frame of regulation.bin (RFC 8878). It decodes
 // only what replacing a block needs: how many bytes each block produces and the
 // repeat-offset history it leaves to the next one, and moves a Huffman tree from
 // a replaced block to a later one. Literals are never decoded.
+
+// zstdStartHistory holds the repeat offsets every frame starts with.
+var zstdStartHistory = [3]uint32{1, 4, 8}
 
 type zstdBlock struct {
 	streamStart, streamEnd int
@@ -191,7 +197,7 @@ func walkZSTDBlocks(stream []byte, maxBlocks int) ([]zstdBlock, error) {
 		pos += [4]int{0, 2, 4, 8}[fcsFlag]
 	}
 
-	state := zstdState{history: [3]uint32{1, 4, 8}}
+	state := zstdState{history: zstdStartHistory}
 	var blocks []zstdBlock
 	out := 0
 	for pos+3 <= len(stream) && len(blocks) < maxBlocks {
@@ -446,6 +452,79 @@ func restoreZSTDHuffmanTree(stream []byte, blocks []zstdBlock, first, last int) 
 	return rest
 }
 
+// compressZSTDCells returns the stream with blocks[first:last+1] replaced by
+// compressed blocks holding their part of plain. Both ends of that range must be
+// cell borders and blocks[last] must not end the frame. It reports false when the
+// repeat offsets cannot be made to fit.
+func compressZSTDCells(stream []byte, blocks []zstdBlock, plain []byte, first, last int) ([]byte, bool) {
+	// The window also limits the block size: no block may exceed one cell.
+	// Literals stay uncoded because a new Huffman tree would replace the one
+	// that blocks far behind the range may still reuse.
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression),
+		zstd.WithEncoderCRC(false), zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(zstdDecompBlockSize),
+		zstd.WithNoEntropyCompression(true))
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = encoder.Close() }()
+
+	history := zstdStartHistory
+	if first > 0 {
+		history = blocks[first-1].history
+	}
+	out := slices.Clone(stream[:blocks[first].streamStart])
+	end := blocks[last].outEnd
+	for at := blocks[first].outStart; at < end; at += zstdDecompBlockSize {
+		var after *[3]uint32 // only the block that follows the range expects a history
+		if at+zstdDecompBlockSize == end {
+			after = &blocks[last].history
+		}
+		var ok bool
+		out, history, ok = appendZSTDCell(out, encoder, plain[:at+zstdDecompBlockSize], at, history, after)
+		if !ok {
+			return nil, false
+		}
+	}
+	return append(out, restoreZSTDHuffmanTree(stream, blocks, first, last)...), true
+}
+
+// appendZSTDCell stores out[at:] as a frame compressed on its own. Such a frame
+// assumes the starting history, so uncompressed bytes before it turn have into
+// that. With after set, uncompressed bytes behind it leave that history.
+// It returns the history the appended blocks leave.
+func appendZSTDCell(dst []byte, encoder *zstd.Encoder, out []byte, at int, have [3]uint32, after *[3]uint32) ([]byte, [3]uint32, bool) {
+	prefixed, from, ok := appendZSTDHistoryMatches(dst, out, at, len(out), have, zstdStartHistory)
+	if !ok {
+		return nil, have, false
+	}
+	// The shortest uncompressed tail holding the needed matches wins.
+	for _, tail := range []int{0, 256, 1024, 4096, 16384} {
+		to := len(out) - tail
+		if from >= to {
+			break
+		}
+		frame := encoder.EncodeAll(out[from:to], nil)
+		blocks, err := walkZSTDBlocks(frame, math.MaxInt)
+		if err != nil || len(blocks) == 0 {
+			break
+		}
+		result := prefixed
+		for _, b := range blocks {
+			start := len(result)
+			result = append(result, frame[b.streamStart:b.streamEnd]...)
+			result[start] &^= 1 // not the last block of the outer frame
+		}
+		history := blocks[len(blocks)-1].history
+		if after == nil {
+			return result, history, true
+		}
+		if result, ok = appendRawZSTDBlocksWithHistory(result, out, to, len(out), history, *after); ok {
+			return result, *after, true
+		}
+	}
+	return nil, have, false
+}
+
 // nextZSTDHistory applies one sequence to the repeat offsets (RFC 8878 3.1.1.5).
 func nextZSTDHistory(h [3]uint32, offsetValue, literalLength uint32) [3]uint32 {
 	if offsetValue > 3 {
@@ -483,6 +562,16 @@ func appendRawZSTDBlocks(dst, data []byte) []byte {
 // follow were compressed against the one the replaced block had left.
 // It reports false when the data holds no suitable matches.
 func appendRawZSTDBlocksWithHistory(dst, out []byte, start, end int, have, want [3]uint32) ([]byte, bool) {
+	dst, start, ok := appendZSTDHistoryMatches(dst, out, start, end, have, want)
+	if !ok {
+		return nil, false
+	}
+	return appendRawZSTDBlocks(dst, out[start:end]), true
+}
+
+// appendZSTDHistoryMatches stores out[start:end] only up to the last of those
+// matches and returns where it stopped.
+func appendZSTDHistoryMatches(dst, out []byte, start, end int, have, want [3]uint32) ([]byte, int, bool) {
 	const matchLength = 3
 	missing := 0
 	for ; missing < 3; missing++ {
@@ -500,13 +589,13 @@ func appendRawZSTDBlocksWithHistory(dst, out []byte, start, end int, have, want 
 			at++
 		}
 		if offset == 0 || at+matchLength > end {
-			return nil, false
+			return nil, 0, false
 		}
 		dst = appendRawZSTDBlocks(dst, out[start:at])
 		dst = append(dst, zstdMatchBlock(want[i])...)
 		start = at + matchLength
 	}
-	return appendRawZSTDBlocks(dst, out[start:end]), true
+	return dst, start, true
 }
 
 // zstdMatchBlock encodes a compressed block without literals and with a single
