@@ -24,6 +24,11 @@
   <img src="docs/screenshots/demo.gif" width="90%" alt="Tour of Elden Ring SaveForge: item database, equipment, build templates, appearance presets, attributes and tools in the light theme, then the dark and Elden Ring themes"/>
 </p>
 
+<p align="center">
+  <a href="https://youtu.be/dMdi_b9zhlU"><img src="docs/screenshots/video-guide.jpg" width="70%" alt="Watch on YouTube: how to use SaveForge, from a level 1 character to a finished build"/></a><br/>
+  <a href="https://youtu.be/dMdi_b9zhlU">Watch the 13-minute video guide on YouTube</a>
+</p>
+
 ## What you can do
 
 - Share a whole character, only its inventory or storage, or just the equipped build. A friend applies your file in one step and can undo it.
