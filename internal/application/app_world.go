@@ -116,19 +116,26 @@ func (a *App) GetBosses(slotIndex int) ([]db.BossEntry, error) {
 	if slot.EventFlagsOffset > 0 && slot.EventFlagsOffset < len(slot.Data) {
 		flags := slot.Data[slot.EventFlagsOffset:]
 		for i := range bosses {
-			defeated, err := db.GetEventFlag(flags, bosses[i].ID)
+			defeated, partial, err := db.BossState(flags, bosses[i].ID)
 			if err != nil {
 				continue
 			}
 			bosses[i].Defeated = defeated
+			bosses[i].Partial = partial
 		}
 	}
 
 	return bosses, nil
 }
 
-// SetBossDefeated sets or clears the defeated flag for a boss in the specified character slot
+// SetBossDefeated kills or respawns one boss in the specified character slot.
 func (a *App) SetBossDefeated(slotIndex int, bossID uint32, defeated bool) error {
+	return a.SetBossesDefeated(slotIndex, []uint32{bossID}, defeated)
+}
+
+// SetBossesDefeated kills or respawns several bosses as one undo step. An
+// unknown boss or an unwritable flag rejects the whole request.
+func (a *App) SetBossesDefeated(slotIndex int, bossIDs []uint32, defeated bool) error {
 	a.saveMu.RLock()
 	defer a.saveMu.RUnlock()
 	if a.save == nil {
@@ -137,26 +144,43 @@ func (a *App) SetBossDefeated(slotIndex int, bossID uint32, defeated bool) error
 	if slotIndex < 0 || slotIndex >= 10 {
 		return fmt.Errorf("invalid slot index")
 	}
+	if len(bossIDs) == 0 {
+		return nil
+	}
 	a.slotMu[slotIndex].Lock()
 	defer a.slotMu[slotIndex].Unlock()
-
-	a.pushUndoLocked(slotIndex)
 
 	slot := &a.save.Slots[slotIndex]
 	if slot.EventFlagsOffset <= 0 || slot.EventFlagsOffset >= len(slot.Data) {
 		return fmt.Errorf("event flags offset not computed for slot %d", slotIndex)
 	}
+	var flagIDs []uint32
+	for _, id := range bossIDs {
+		if _, _, err := db.BossState(slot.Data[slot.EventFlagsOffset:], id); err != nil {
+			return fmt.Errorf("failed to set boss %d: %w", id, err)
+		}
+		for _, f := range db.BossFlagIDs(id) {
+			if _, err := db.GetEventFlag(slot.Data[slot.EventFlagsOffset:], f); err != nil {
+				return fmt.Errorf("failed to set boss %d, flag %d: %w", id, f, err)
+			}
+			flagIDs = append(flagIDs, f)
+		}
+	}
+
+	a.pushUndoLocked(slotIndex)
 
 	return a.journalWorldSlotMutation(actionWorldSetBossDefeated, slotIndex, slot,
-		func(s *core.SaveSlot) error { return applyBossDefeated(s, bossID, defeated) },
+		func(s *core.SaveSlot) error { return applyBossesDefeated(s, bossIDs, defeated) },
 		func(before, planned *core.SaveSlot) worldMutationPlans {
-			return worldMutationPlans{flags: planWorldEventFlags(before, planned, []uint32{bossID})}
+			return worldMutationPlans{flags: planWorldEventFlags(before, planned, flagIDs)}
 		})
 }
 
-func applyBossDefeated(slot *core.SaveSlot, bossID uint32, defeated bool) error {
-	if err := db.SetEventFlag(slot.Data[slot.EventFlagsOffset:], bossID, defeated); err != nil {
-		return fmt.Errorf("failed to set boss %d: %w", bossID, err)
+func applyBossesDefeated(slot *core.SaveSlot, bossIDs []uint32, defeated bool) error {
+	for _, id := range bossIDs {
+		if err := db.SetBossDefeated(slot.Data[slot.EventFlagsOffset:], id, defeated); err != nil {
+			return fmt.Errorf("failed to set boss %d: %w", id, err)
+		}
 	}
 	return nil
 }

@@ -376,12 +376,13 @@ func validateWorldSummoningPools(ids []uint32, warnings *[]string) {
 // validateKnownEventFlags is a generic safety-net for event flag lists without a
 // dedicated per-database validator. Checks:
 //   - Duplicate IDs → warning
-//   - IDs >= 1_000_000_000 (outside all known EventFlag address space) → warning
+//   - IDs >= 1_000_000_000 → warning, unless known reports them as valid (open-world
+//     bosses use such IDs)
 //
 // Not for use with fields that have dedicated validators (World.SummoningPools,
 // World.Graces, World.MapFlags, World.Colosseums) or with non-EventFlag fields
 // (World.Regions writes to UnlockedRegions; World.Gestures uses gesture slot IDs).
-func validateKnownEventFlags(context string, ids []uint32, warnings *[]string) {
+func validateKnownEventFlags(context string, ids []uint32, known func(uint32) bool, warnings *[]string) {
 	seen := make(map[uint32]bool, len(ids))
 	for _, id := range ids {
 		if seen[id] {
@@ -390,7 +391,7 @@ func validateKnownEventFlags(context string, ids []uint32, warnings *[]string) {
 			continue
 		}
 		seen[id] = true
-		if id >= 1_000_000_000 {
+		if id >= 1_000_000_000 && (known == nil || !known(id)) {
 			*warnings = append(*warnings,
 				fmt.Sprintf("%s: ID %d is outside all known EventFlag ranges (>= 1,000,000,000) — likely invalid", context, id))
 		}
@@ -416,11 +417,12 @@ func validatePresetModules(world *WorldPresetData, warnings *[]string) {
 	validateWorldMapFlags(world.MapFlags, warnings)
 	validateWorldColosseums(world, warnings)
 
-	validateKnownEventFlags("world.bosses", world.Bosses, warnings)
-	validateKnownEventFlags("world.cookbooks", world.Cookbooks, warnings)
-	validateKnownEventFlags("world.bellBearings", world.BellBearings, warnings)
-	validateKnownEventFlags("world.whetblades", world.Whetblades, warnings)
-	validateKnownEventFlags("world.worldPickups", world.WorldPickups, warnings)
+	isBoss := func(id uint32) bool { _, _, ok := data.LookupBoss(id); return ok }
+	validateKnownEventFlags("world.bosses", world.Bosses, isBoss, warnings)
+	validateKnownEventFlags("world.cookbooks", world.Cookbooks, nil, warnings)
+	validateKnownEventFlags("world.bellBearings", world.BellBearings, nil, warnings)
+	validateKnownEventFlags("world.whetblades", world.Whetblades, nil, warnings)
+	validateKnownEventFlags("world.worldPickups", world.WorldPickups, nil, warnings)
 }
 
 func PresetItemToFinalID(item PresetItem) uint32 {
@@ -567,7 +569,7 @@ func ExportWorldState(slot *core.SaveSlot) (*WorldPresetData, error) {
 		}
 	}
 	for _, b := range db.GetAllBosses() {
-		if v, err := db.GetEventFlag(flags, b.ID); err == nil && v {
+		if defeated, _, err := db.BossState(flags, b.ID); err == nil && defeated {
 			world.Bosses = append(world.Bosses, b.ID)
 		}
 	}
@@ -649,7 +651,13 @@ func ApplyWorldState(slot *core.SaveSlot, world *WorldPresetData) []string {
 		setFlag(id)
 	}
 	for _, id := range world.Bosses {
-		setFlag(id)
+		if _, _, known := data.LookupBoss(id); !known {
+			setFlag(id)
+			continue
+		}
+		if err := db.SetBossDefeated(flags, id, true); err != nil {
+			warnings = append(warnings, fmt.Sprintf("failed to set boss %d: %v", id, err))
+		}
 	}
 	for _, id := range world.SummoningPools {
 		setFlag(id)

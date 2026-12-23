@@ -2245,6 +2245,8 @@ export namespace db {
 	    type: string;
 	    remembrance: boolean;
 	    defeated: boolean;
+	    partial: boolean;
+	    worldChange?: string;
 
 	    static createFrom(source: any = {}) {
 	        return new BossEntry(source);
@@ -2258,6 +2260,8 @@ export namespace db {
 	        this.type = source["type"];
 	        this.remembrance = source["remembrance"];
 	        this.defeated = source["defeated"];
+	        this.partial = source["partial"];
+	        this.worldChange = source["worldChange"];
 	    }
 	}
 	export class ClassStats {

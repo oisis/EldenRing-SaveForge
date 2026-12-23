@@ -21,7 +21,7 @@
 ### v0.3–v0.4 — Event Flags & World State
 - Event Flags parser (~840 precomputed + BST fallback for 14.7M flags)
 - NPC Quest State Editor (36 NPCs, step-by-step progression)
-- Boss Kill / Respawn Manager (~120 bosses, single defeat flag)
+- Boss Kill / Respawn Manager (211 encounters, full flag set measured in the game, one undo step for bulk actions, [spec/38](spec/38-boss-multiflag.md))
 - Sites of Grace toggle (~460 graces), Unlock All with boss arena filter
 - Map Exploration & Fog of War removal (unique feature — no other editor touches FoW)
 - Summoning Pools (165), Colosseums (3), Invasion Regions (78 IDs via RebuildSlot)
@@ -262,10 +262,6 @@ Export/import stats + inventory + storage + appearance to portable `.preset.json
 Replaces disabled `App.ImportCharacter`. Community build sharing.
 **Design:** [spec/37](spec/37-character-presets.md) | **Effort:** 10-14h (Phase 1+2 MVP)
 
-### 🟡 Boss Kill — multi-flag rework
-Current single-flag approach grants runes but boss remains alive. Needs arena state + quest progression + grace activation flags per boss.
-**Design:** [spec/38](spec/38-boss-multiflag.md) | **Reference:** `tmp/repos/er-save-manager/src/er_save_manager/data/boss_data.py` (208 bosses)
-
 ### 🟡 DB Cleanup — cut-content, multiplayer dedup, error items
 Fix `[ERROR]` items in-game, remove empty flask duplicates, dedup multiplayer active/inactive states, flag uncertain cut-content.
 **Design:** [spec/40](spec/40-db-cleanup-plan.md) | **Effort:** 4-6 iterations
@@ -370,7 +366,7 @@ War-Dead Catacombs (requires Radahn defeat), 3 DLC catacombs (m61 tiles, `20{col
 |-----|--------|-----|
 | Summoning Pools — wrong flag IDs post-patch v1.12 | **fix ready** | [spec/42](spec/42-summoning-pools-bug.md) |
 | Colosseum toggle — no visible in-game effect (may need online mode) | unverified | — |
-| Boss Kill single-flag — grants runes but boss alive | planned fix | [spec/38](spec/38-boss-multiflag.md) |
+| Boss Kill set only the 9xxx flag, so the boss stayed alive | ✅ fixed | [spec/38](spec/38-boss-multiflag.md) |
 | Grace toggle — map visible but not fast-travel activated | known limitation | — |
 | Leyndell graces — Royal Capital and Ashen Capital phases mixed into one list | ✅ fixed | — |
 | Phantom/duplicate character slot + in-place delete (no shift) | ✅ fixed (PS4-verified) | CHANGELOG |

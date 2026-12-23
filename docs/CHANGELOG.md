@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### fix(world): killed bosses are dead in the game
+
+Killing a boss in the Bosses section set one flag, and the boss was still standing
+in its arena. A kill now writes all the flags the game writes: the arena, the
+story, quest steps, unlocks and the reward. Respawn clears only what brings the
+boss back and keeps rewards and quest progress. Patches and Leda's group are also
+quest characters, so their respawn undoes their death in the quest as well.
+
+The flags come from the game itself. Every boss was killed in version 1.17.2,
+offline, and the event flags were compared before and after.
+
+The reward is marked as taken, as in the game, but the item is not added. Add it
+in the Item Database tab.
+
+A boss killed with an older SaveForge is shown as "Incomplete". Kill or respawn it
+to repair it.
+
+### feat(world): all 211 boss fights in the Bosses section
+
+The list grew from 110 to 211 fights, among them the open-world, evergaol and
+night bosses. There is a search field for names and regions. Kill All and Respawn
+All are one undo step. The app asks before Maliketh's death, because it turns
+Leyndell into the Ashen Capital for good.
+
 ### feat(regulation): choose the colours of other players
 
 Advanced has a new Player Colours tab for PS4 / PS5 saves. Cooperators, invaders

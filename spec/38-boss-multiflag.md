@@ -1,84 +1,101 @@
-# 38 — Boss Multi-Flag Kill Rework
+# 38 — Boss kill and respawn
 
-> **Type**: Design doc
-> **Extracted from**: docs/ROADMAP.md (2026-05-03 cleanup)
-> **Status**: 🔲 Planned
+> **Type**: Behavior spec
+> **Status**: ✅ Implemented
+> **Code**: `backend/db/data/bosses.go`, `backend/db/bosses.go`, `internal/application/app_world.go`, `frontend/src/components/WorldTab.tsx`
 
 ---
 
-## Problem
+## What a kill writes
 
-The current implementation sets only 1 event flag per boss (the defeat flag 9xxx). This awards runes, but the boss remains alive in the game. A proper kill/respawn requires setting multiple flags per boss.
+A boss has one kill flag that decides whether it stands in its arena. The 9xxx
+flag that SaveForge wrote alone up to 1.9.0 is a copy, so the boss stayed alive.
+Each entry in `data.Bosses` now holds five groups of flags:
 
-## Required flags per boss
+| Group | Contents | Kill | Respawn |
+|-------|----------|------|---------|
+| `State` | kill flag, 9xxx, 1xxx | set | cleared |
+| `Extra` | 61xxx record, 93xx, reward taken, unlocks, story and character flags | set | kept |
+| `Clear` | flags the game turns off on the kill | cleared | kept |
+| `Quest` | character quest steps, `From` to `To` | conditional | kept |
+| `Revive` | quest flags that say the boss is dead as a character | set by the groups above | cleared |
 
-Each boss kill requires a combination of:
-- **Arena state flag** — marks the arena as "boss defeated" (prevents the fog wall)
-- **Defeat flag** (9xxx) — awards runes, records the kill in the save
-- **Quest progress flags** — NPCs reacting to the boss's death
-- **Site of Grace activation flags** — the Site of Grace after the boss
-- **Drop flags** — Remembrance, unique drops
-- **World state flags** — map changes, NPC relocations
+100 of the 211 encounters have no 9xxx flag. Their ID is the kill flag. The other
+111 use their 9xxx flag as ID, because saved presets store it.
 
-## Reference data
+### Quest steps
 
-`tmp/repos/er-save-manager/src/er_save_manager/data/boss_data.py` contains 208 bosses with full flag lists. Structure:
+The quest states of one character exclude each other. Kenneth Haight, for
+example, is in one of 3905, 3907 or 3909. A kill moves the character only from the
+state in which the game was seen to move them. A quest that is further along stays
+as it is.
 
-```python
-boss_data = {
-    "arena_state_flag": {
-        "name": "Boss Name",
-        "event_flags": [flag1, flag2, flag3, ...]
-    }
-}
-```
+### Great Rune holders
 
-Key: the arena state flag (the primary identifier, NOT the defeat flag 9xxx).
+Flags 171 to 177 mark the seven Great Rune holders as dead. Flags 181 to 187 say
+how many are dead: 180+n is on when at least n are. The count is computed after
+each kill.
 
-## Implementation plan
+### Rewards
 
-### Data structure change
+The game marks the reward as taken (5xxxxx and 400xxx flags) when the boss dies,
+and so does SaveForge. The item is not added to the inventory. The tab says so.
 
-```go
-type BossData struct {
-    ID          uint32   `json:"id"`          // arena state flag (primary key)
-    Name        string   `json:"name"`
-    Region      string   `json:"region"`
-    Type        string   `json:"type"`        // "main" or "field"
-    Remembrance bool     `json:"remembrance"`
-    EventFlags  []uint32 `json:"eventFlags"`  // ALL flags to set on a kill
-}
-```
+## Special cases
 
-### Algorithm
+- Morgott's death also marks Margit as dead. A respawn of Morgott does not bring
+  Margit back.
+- Maliketh's death also sets 118 (the scene after the fight has been played).
+  Without it the game started that scene about a minute after loading, and closed.
+- Maliketh's death turns Leyndell into the Ashen Capital. The app asks first, and a
+  respawn does not undo it.
+- Radahn's death is followed by the falling star cutscene, which sets more flags
+  (310, 910, 9410, 9413, 9415 to 9417, 1252380710, 1252380720, 1052389200). A kill
+  writes them too. Without them the game moved the player to Radahn's arena on every
+  load and played the cutscene.
+- The Fire Giant has two kill flags, 1252520800 and 1052520800. The first one
+  decides.
+- Patches and the allies of Leda are bosses and quest characters at once. While
+  their quest says they are dead, the game marks the boss as dead again on the
+  next load. A respawn therefore clears 3683 for Patches and 4399, 4419,
+  4439, 4459, 4479 and 4579 for Leda's group, plus 4902 (sets the kill flag
+  again), 20019255 and 20019257 (without them Leda speaks before the fight).
+- Rykard's death ends the Patches quest only for a character who has not met
+  Patches yet (3680 with 3685). Later in the quest Patches survives.
+- 61xxx is a permanent record. A new journey clears `State` and keeps 61xxx, so it
+  does not take part in the check below.
 
-**Kill:**
-```
-for each flag in boss.EventFlags:
-    SetEventFlag(slot.Data[EventFlagsOffset:], flag, true)
-```
+## Incomplete state
 
-**Respawn:**
-```
-for each flag in boss.EventFlags:
-    SetEventFlag(slot.Data[EventFlagsOffset:], flag, false)
-```
+`BossState` reports a boss as dead when its kill flag is set, and as partial when
+another `State` flag disagrees. This is what a kill by SaveForge 1.9.0 or older
+looks like. The tab marks such a boss as "Incomplete", and both Kill and Respawn
+repair it.
 
-### Migration
+A 1xxx flag of a living boss does not count as partial. After a respawn the game
+sets it again on load, because the 61xxx record is still there.
 
-- Change the key of the `bosses.go` map from the defeat flag to the arena state flag
-- Import all 208 entries from `boss_data.py` (currently only ~120)
-- Add DLC bosses with full flag lists
-- The existing method `SetBossDefeated(slotIndex, bossID, defeated)` keeps the same API, it only iterates internally over all flags
+## Writes
 
-### Testing
+`SetBossesDefeated` checks every flag of every boss first. A bad ID or a flag
+outside the save rejects the whole request. A bulk action is one undo step.
+Presets use the same code, so an old preset with 9xxx IDs also kills the bosses
+completely.
 
-- In-game verification per boss required (the boss should not appear after a kill)
-- Priority: main bosses first (Godrick, Rennala, Radahn, Morgott, Fire Giant, Godfrey, Radagon/EB)
-- Field bosses second (Tree Sentinel, Agheel, Tibia Mariner, etc.)
+## How the flags were found
 
-### Known complications
+All 211 encounters were fought in Elden Ring 1.17.2, offline. The event flags were
+compared before the kill, after it and after a reload of the area, and the boss
+had to be gone after the reload. The results were compared with 52 characters
+from existing saves (607 dead bosses, no half-set state).
 
-- Some bosses have conditional flags (e.g., Radahn requires festival flags)
-- Multi-phase bosses (Godfrey/Hoarah Loux) may require intermediate-state flags
-- A boss respawn may not work for bosses causing irreversible world changes (Rykard → Volcano Manor)
+- For 22 bosses the 1xxx flag comes from saves only.
+- Count Ymir was killed as a hidden character. A normal fight may set more flags.
+- 88 flags listed by er-save-manager were not set by any measured kill. SaveForge
+  does not write them.
+
+These flags change during a kill and are left out on purpose:
+
+- tutorial popups (17xx, 69xxx, 7105xx to 7109xx)
+- time of day and cutscenes (55x, 57x, 98xx, 2200)
+- map flags in the 2000, 3000 and 5000 ranges, which the game rebuilds or clears

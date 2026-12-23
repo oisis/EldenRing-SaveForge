@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {GetGraces, SetGraceVisited, GetBosses, SetBossDefeated, GetSummoningPools, SetSummoningPoolActivated, GetColosseums, SetColosseumUnlocked, GetMapProgress, SetMapFlag, SetMapRegionFlags, RevealAllMap, ResetMapExploration, RemoveFogOfWar, GetCookbooks, SetCookbookUnlocked, BulkSetCookbooksUnlocked, GetGestures, SetGestureUnlocked, BulkSetGesturesUnlocked, GetQuestNPCs, GetQuestProgress, SetQuestStep, GetBellBearings, SetBellBearingUnlocked, BulkSetBellBearings, GetWhetblades, SetWhetbladeUnlocked, GetUnlockedRegions, SetRegionUnlocked, BulkSetUnlockedRegions, RecordDiagnosticWorldAction, GetSpectralSteedAttire, SetSpectralSteedAttire, LockAllSpectralSteedAttires, AddItemsToCharacter} from '../../wailsjs/go/main/App';
+import {GetGraces, SetGraceVisited, GetBosses, SetBossDefeated, SetBossesDefeated, GetSummoningPools, SetSummoningPoolActivated, GetColosseums, SetColosseumUnlocked, GetMapProgress, SetMapFlag, SetMapRegionFlags, RevealAllMap, ResetMapExploration, RemoveFogOfWar, GetCookbooks, SetCookbookUnlocked, BulkSetCookbooksUnlocked, GetGestures, SetGestureUnlocked, BulkSetGesturesUnlocked, GetQuestNPCs, GetQuestProgress, SetQuestStep, GetBellBearings, SetBellBearingUnlocked, BulkSetBellBearings, GetWhetblades, SetWhetbladeUnlocked, GetUnlockedRegions, SetRegionUnlocked, BulkSetUnlockedRegions, RecordDiagnosticWorldAction, GetSpectralSteedAttire, SetSpectralSteedAttire, LockAllSpectralSteedAttires, AddItemsToCharacter} from '../../wailsjs/go/main/App';
 import type {AddSettings} from '../App';
 import {db} from '../../wailsjs/go/models';
 import toast from '../lib/toast';
@@ -8,6 +8,7 @@ import {AccordionSection} from './AccordionSection';
 import {RiskInfoIcon} from './RiskInfoIcon';
 import {RiskActionButton} from './RiskActionButton';
 import {RiskSectionBanner} from './RiskSectionBanner';
+import {WorldChangeConfirmModal} from './WorldChangeConfirmModal';
 import {RISK_INFO, RiskKey} from '../data/riskInfo';
 
 interface WorldTabProps {
@@ -78,6 +79,8 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
     const [selectedMap, setSelectedMap] = useState<{name: string, path: string} | null>(null);
     const [bossFilter, setBossFilter] = useState<'all' | 'main' | 'field'>('all');
     const [bossSort, setBossSort] = useState<'name' | 'defeated'>('name');
+    const [bossSearch, setBossSearch] = useState('');
+    const [pendingBossKill, setPendingBossKill] = useState<{bosses: db.BossEntry[]; proceed: () => void} | null>(null);
     const [bellBearings, setBellBearings] = useState<db.BellBearingEntry[]>([]);
     const [whetblades, setWhetblades] = useState<db.WhetbladeEntry[]>([]);
     const [attire, setAttire] = useState<db.SpectralSteedAttireState | null>(null);
@@ -99,6 +102,10 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
     // Characters whose map system flags were already normalised, so that undo is not re-overwritten.
     const normalizedSystemFlags = useRef(new Set<string>());
 
+    // Lets an async reload detect that the character changed while it was running.
+    const activeCharIdx = useRef(charIdx);
+    activeCharIdx.current = charIdx;
+
     const runWorldAction = async (action: string, requestedCount: number, mutate: () => Promise<void>) => {
         // Keep the durable intent ahead of every save mutation. The backend
         // accepts only a closed action vocabulary and aggregate counts.
@@ -112,11 +119,15 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
         }
     };
 
+    // Only the latest read of the bosses may update the list.
+    const bossReload = useRef(0);
+
     const loadExplorationData = useCallback(() => {
+        const reload = ++bossReload.current;
         setLoading(true);
         Promise.all([
             GetGraces(charIdx).then(res => setGraces(res || [])),
-            GetBosses(charIdx).then(res => setBosses(res || [])),
+            GetBosses(charIdx).then(res => { if (reload === bossReload.current) setBosses(res || []); }),
             GetSummoningPools(charIdx).then(res => setPools(res || [])),
             GetColosseums(charIdx).then(res => setColosseums(res || [])),
             GetUnlockedRegions(charIdx).then(res => setRegionEntries(res || [])),
@@ -172,14 +183,63 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
     const handleLockAllGraces = async () => { const u = graces.filter(g => g.visited); if (!u.length) return; await runWorldAction('graces_lock_all', u.length, () => Promise.all(u.map(g => SetGraceVisited(charIdx, g.id, false))).then(() => undefined)); const ids = new Set(u.map(g => g.id)); setGraces(prev => prev.map(g => ids.has(g.id) ? {...g, visited: false} : g)); onMutate?.(); };
 
     // --- Boss logic ---
-    const filteredBosses = bosses.filter(b => bossFilter === 'all' || b.type === bossFilter);
+    const bossQuery = bossSearch.trim().toLowerCase();
+    const filteredBosses = bosses.filter(b => (bossFilter === 'all' || b.type === bossFilter)
+        && (b.name.toLowerCase().includes(bossQuery) || b.region.toLowerCase().includes(bossQuery)));
     const sortedFilteredBosses = [...filteredBosses].sort((a, b) => { if (bossSort === 'defeated' && a.defeated !== b.defeated) return a.defeated ? -1 : 1; return a.name.localeCompare(b.name); });
     const bossRegions = sortedFilteredBosses.reduce((acc, b) => { const r = b.region || 'Unknown'; (acc[r] ??= []).push(b); return acc; }, {} as Record<string, db.BossEntry[]>);
-    const handleBossToggle = async (boss: db.BossEntry, defeated: boolean) => { await runWorldAction('boss_set_defeated', 1, () => SetBossDefeated(charIdx, boss.id, defeated)); setBosses(prev => prev.map(b => b.id === boss.id ? {...b, defeated} : b)); onMutate?.(); };
-    const handleKillAll = async (rb: db.BossEntry[]) => { const targets = rb.filter(b => !b.defeated); if (!targets.length) return; await runWorldAction('bosses_kill_region', targets.length, () => Promise.all(targets.map(b => SetBossDefeated(charIdx, b.id, true))).then(() => undefined)); const ids = new Set(rb.map(b => b.id)); setBosses(prev => prev.map(b => ids.has(b.id) ? {...b, defeated: true} : b)); onMutate?.(); };
-    const handleRespawnAll = async (rb: db.BossEntry[]) => { const targets = rb.filter(b => b.defeated); if (!targets.length) return; await runWorldAction('bosses_respawn_region', targets.length, () => Promise.all(targets.map(b => SetBossDefeated(charIdx, b.id, false))).then(() => undefined)); const ids = new Set(rb.map(b => b.id)); setBosses(prev => prev.map(b => ids.has(b.id) ? {...b, defeated: false} : b)); onMutate?.(); };
-    const handleGlobalKillAll = async () => { const a = filteredBosses.filter(b => !b.defeated); if (!a.length) return; await runWorldAction('bosses_kill_filtered', a.length, () => Promise.all(a.map(b => SetBossDefeated(charIdx, b.id, true))).then(() => undefined)); const ids = new Set(a.map(b => b.id)); setBosses(prev => prev.map(b => ids.has(b.id) ? {...b, defeated: true} : b)); onMutate?.(); };
-    const handleGlobalRespawnAll = async () => { const d = filteredBosses.filter(b => b.defeated); if (!d.length) return; await runWorldAction('bosses_respawn_filtered', d.length, () => Promise.all(d.map(b => SetBossDefeated(charIdx, b.id, false))).then(() => undefined)); const ids = new Set(d.map(b => b.id)); setBosses(prev => prev.map(b => ids.has(b.id) ? {...b, defeated: false} : b)); onMutate?.(); };
+
+    // Partial bosses are targets of both actions, so either one makes their flags agree again.
+    const isKillTarget = (b: db.BossEntry) => !b.defeated || b.partial;
+    const isRespawnTarget = (b: db.BossEntry) => b.defeated || b.partial;
+
+    // One kill can change other bosses, graces and quest states, so all of them
+    // are re-read instead of patched.
+    const reloadAfterBossChange = async () => {
+        const reload = ++bossReload.current;
+        const [bossList, graceList] = await Promise.all([GetBosses(charIdx), GetGraces(charIdx)]);
+        if (activeCharIdx.current !== charIdx || reload !== bossReload.current) return;
+        setBosses(bossList || []);
+        setGraces(graceList || []);
+        await loadQuestProgress(selectedNPC);
+    };
+    const changeBosses = async (action: string, requestedCount: number, mutate: () => Promise<void>) => {
+        try {
+            await runWorldAction(action, requestedCount, mutate);
+        } catch (err) {
+            toast.error(`Failed to change bosses: ${String(err)}`);
+            return;
+        }
+        onMutate?.();
+        await reloadAfterBossChange().catch(err => toast.error(`Failed to reload bosses: ${String(err)}`));
+    };
+    const confirmWorldChange = (targets: db.BossEntry[], proceed: () => void) => {
+        const changing = targets.filter(b => b.worldChange && isKillTarget(b));
+        if (changing.length) setPendingBossKill({bosses: changing, proceed});
+        else proceed();
+    };
+    const setManyBosses = (action: string, targets: db.BossEntry[], defeated: boolean) => {
+        if (!targets.length) return;
+        const run = () => void changeBosses(action, targets.length, () => SetBossesDefeated(charIdx, targets.map(b => b.id), defeated));
+        if (defeated) confirmWorldChange(targets, run);
+        else run();
+    };
+    const handleBossToggle = (boss: db.BossEntry, defeated: boolean) => {
+        const run = () => void changeBosses('boss_set_defeated', 1, () => SetBossDefeated(charIdx, boss.id, defeated));
+        if (defeated) confirmWorldChange([boss], run);
+        else run();
+    };
+    const handleKillAll = (rb: db.BossEntry[]) => setManyBosses('bosses_kill_region', rb.filter(isKillTarget), true);
+    const handleRespawnAll = (rb: db.BossEntry[]) => setManyBosses('bosses_respawn_region', rb.filter(isRespawnTarget), false);
+    const handleGlobalKillAll = () => setManyBosses('bosses_kill_filtered', filteredBosses.filter(isKillTarget), true);
+    const handleGlobalRespawnAll = () => setManyBosses('bosses_respawn_filtered', filteredBosses.filter(isRespawnTarget), false);
+
+    useEffect(() => {
+        setPendingBossKill(null);
+    }, [charIdx, saveLoadKey, saveDataRevision]);
+    useEffect(() => {
+        setBossSearch('');
+    }, [charIdx, saveLoadKey]);
 
     // --- Pool logic ---
     const poolRegions = pools.reduce((acc, p) => { const r = p.region || 'Unknown'; (acc[r] ??= []).push(p); return acc; }, {} as Record<string, db.SummoningPoolEntry[]>);
@@ -466,6 +526,14 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
                 document.body,
             )}
 
+            {pendingBossKill && (
+                <WorldChangeConfirmModal
+                    bosses={pendingBossKill.bosses}
+                    onCancel={() => setPendingBossKill(null)}
+                    onConfirm={() => { setPendingBossKill(null); pendingBossKill.proceed(); }}
+                />
+            )}
+
             {/* Sub-tab selector */}
             <div className="inline-flex gap-1.5 p-1 bg-muted/30 rounded-lg border border-border/50">
                 {(['exploration', 'progress', 'unlocks'] as const).map(st => (
@@ -694,8 +762,17 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
                                 <button key={f} onClick={() => setBossFilter(f)}
                                     className={`px-2 py-0.5 rounded text-[11px] font-black uppercase tracking-widest transition-all ${bossFilter === f ? 'bg-muted text-foreground border border-border' : 'text-muted-foreground hover:text-foreground'}`}>{f}</button>
                             ))}
+                            {/* Kill All and Respawn All follow the text filter, also while its field is collapsed. */}
+                            {bossQuery && <button onClick={() => setBossSearch('')} title="Kill All and Respawn All change only these bosses. Click to clear the filter."
+                                className="px-2 py-0.5 rounded text-[11px] font-black text-primary bg-primary/10">Filtered: {filteredBosses.length} ✕</button>}
                             <span className="text-[11px] font-bold text-muted-foreground">{defeatedMain}/{mainBosses.length}m</span>
                         </>}>
+                        <input type="text" aria-label="Filter bosses" placeholder="Search name or region..."
+                            value={bossSearch} onChange={e => setBossSearch(e.target.value)}
+                            className="w-full mb-2 bg-background border border-border rounded px-2 py-1 text-[11px] font-bold text-foreground focus:outline-none focus:border-primary" />
+                        <p className="text-[11px] text-muted-foreground px-1 pb-2">
+                            A kill sets every flag the game sets, including the reward as taken. The item itself is not added: add it in the Item Database tab. Respawn keeps rewards and quest progress.
+                        </p>
                         <div className="accordion-grid">
                             {Object.entries(bossRegions).sort().map(([region, rb]) => {
                                 const dc = rb.filter(b => b.defeated).length;
@@ -708,8 +785,8 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
                                                 <span className="text-[11px] font-bold uppercase tracking-wider">{region}</span>
                                             </button>
                                             <div className="flex items-center gap-1.5">
-                                                {dc < rb.length && <button onClick={() => handleKillAll(rb)} className={`${btnSm} hover:text-red-400 hover:border-red-400/50`}>Kill</button>}
-                                                {dc > 0 && <button onClick={() => handleRespawnAll(rb)} className={`${btnSm} hover:text-green-400 hover:border-green-400/50`}>Respawn</button>}
+                                                {rb.some(isKillTarget) && <button onClick={() => handleKillAll(rb)} className={`${btnSm} hover:text-red-400 hover:border-red-400/50`}>Kill</button>}
+                                                {rb.some(isRespawnTarget) && <button onClick={() => handleRespawnAll(rb)} className={`${btnSm} hover:text-green-400 hover:border-green-400/50`}>Respawn</button>}
                                                 <MiniProgress current={dc} total={rb.length} />
                                             </div>
                                         </div>
@@ -721,6 +798,9 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
                                                         <span className={`text-[10px] truncate font-semibold ${b.defeated ? 'text-foreground line-through opacity-60' : 'text-muted-foreground'}`}>{b.name}</span>
                                                         {b.remembrance && <span className="text-[11px] font-black text-amber-500">R</span>}
                                                         {b.type === 'main' && !b.remembrance && <span className="text-[11px] font-black text-primary">M</span>}
+                                                        {b.partial && <span title="Some defeat flags are set and some are not. Kill or respawn the boss to fix it."
+                                                            className="text-[10px] font-black text-amber-800 dark:text-amber-300 bg-amber-500/10 px-1 rounded">Incomplete</span>}
+                                                        {b.worldChange && <span title={b.worldChange} className="text-[10px] font-black text-primary bg-primary/10 px-1 rounded">World</span>}
                                                     </label>
                                                 ))}
                                             </div>
