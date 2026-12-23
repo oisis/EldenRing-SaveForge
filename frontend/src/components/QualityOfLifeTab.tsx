@@ -132,7 +132,7 @@ export function QualityOfLifeTab({platform}: QualityOfLifeTabProps) {
         <div className="space-y-3 animate-in fade-in duration-200">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <section className="rounded-lg border border-border bg-muted/10 p-4">
-                    {heading('Less waiting')}
+                    {heading('Comfort')}
                     <p className="text-xs text-muted-foreground mb-3.5">Each option is separate. Off means the game default.</p>
                     <div className="space-y-2.5">
                         {saved.switches.map(s => (
@@ -146,7 +146,7 @@ export function QualityOfLifeTab({platform}: QualityOfLifeTabProps) {
                 </section>
                 <section className="rounded-lg border border-border bg-muted/10 p-4">
                     {heading('Camera')}
-                    <p className="text-xs text-muted-foreground mb-3.5">Some bosses use their own camera and are not affected.</p>
+                    <p className="text-xs text-muted-foreground mb-3.5">On foot also moves the camera in boss fights.</p>
                     <div className="space-y-2.5">
                         {groups.map(group => {
                             const sliders = saved.sliders.filter(s => s.group === group);

@@ -12,12 +12,13 @@ pink or yellow. The colours have not been checked in game yet.
 
 ### feat(regulation): wait less and move the camera
 
-The new Quality of Life tab in Advanced, also for PS4 / PS5 saves, can shorten the
-screen after death, show Sites of Grace and map markers on the compass from 150 m,
-speed up the world map and let you walk through spirit ashes sooner. Sliders set
-the camera distance and field of view, separately on foot and on Torrent. Every
-option can go back to the game's default. The values have not been checked in game
-yet.
+The new Quality of Life tab in Advanced, also for PS4 / PS5 saves, can shorten
+the screen after death, show your map markers on the compass from 150 m, speed
+up the world map, let you walk through spirit ashes sooner and show spirit ashes
+in their own colours. Sliders set the camera distance, height and field of view,
+separately on foot and on Torrent. The sliders on foot also move the camera in
+boss fights. Every option can go back to the game's default. Only some of the
+values have been checked in game, on PC, and none on a console.
 
 ### fix(regulation): explain a save without free space
 

@@ -88,8 +88,8 @@
 - ⚠️ Colours still need a check in game
 
 ### Quality of Life — shorter waiting and camera (PS4 / PS5)
-- **Advanced → Quality of Life**: faster respawn, longer compass range, faster world map, walking through spirit ashes, and camera distance and field of view on foot and on Torrent, written with `core.PatchQualityOfLife` → spec/58
-- ⚠️ Values still need a check in game
+- **Advanced → Quality of Life**: faster respawn, longer compass range for map markers, faster world map, walking through spirit ashes, natural spirit ash colours, and camera distance, height and field of view on foot and on Torrent, written with `core.PatchQualityOfLife` → spec/58
+- ⚠️ Partly checked in game on PC, not on a console; the open items are listed in spec/58
 - Not started: fast travel out of dungeons. It does not fit in the save next to the other changes yet
 
 ### Sort Order — per-tile Weapon Edit Modal

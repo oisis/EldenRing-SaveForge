@@ -34,16 +34,39 @@ func qolSingleRow(paramType string, rowSize int) []byte {
 }
 
 func qolCamera() []byte {
-	const typeOff = 0x40 + 3*24
+	const typeOff = 0x40 + 5*24
 	const dataOff = typeOff + 0x40
-	p := make([]byte, dataOff+3*128)
-	binary.LittleEndian.PutUint16(p[0x0A:], 3)
+	p := make([]byte, dataOff+5*128)
+	binary.LittleEndian.PutUint16(p[0x0A:], 5)
 	binary.LittleEndian.PutUint64(p[0x10:], typeOff)
 	p[0x2D], p[0x2E] = 0x85, 7
 	copy(p[typeOff:], "LOCK_CAM_PARAM_ST")
-	for i, id := range []uint32{0, 1, 3010} {
+	for i, id := range []uint32{0, 1000, 1001, 3010, 3250} {
 		binary.LittleEndian.PutUint32(p[0x40+i*24:], id)
 		binary.LittleEndian.PutUint64(p[0x40+i*24+8:], uint64(dataOff+i*128))
+	}
+	return p
+}
+
+// qolPhantom holds the summon colour row and the two spirit ash rows.
+func qolPhantom() []byte {
+	const typeOff = 0x40 + 3*24
+	const dataOff = typeOff + 0x40
+	p := make([]byte, dataOff+3*56)
+	binary.LittleEndian.PutUint16(p[0x0A:], 3)
+	binary.LittleEndian.PutUint64(p[0x10:], typeOff)
+	p[0x2D], p[0x2E] = 0x85, 7
+	copy(p[typeOff:], "PHANTOM_PARAM_ST")
+	for i, id := range []uint32{61, 200, 201} {
+		binary.LittleEndian.PutUint32(p[0x40+i*24:], id)
+		binary.LittleEndian.PutUint64(p[0x40+i*24+8:], uint64(dataOff+i*56))
+	}
+	copy(p[dataOff+0x14:], []byte{200, 120, 80, 0, 65, 95})
+	for i, v := range []float32{0.1, 0.25, 0.9} {
+		binary.LittleEndian.PutUint32(p[dataOff+56+i*4:], math.Float32bits(v))
+	}
+	for i, v := range []float32{0.1, 0.2, 0.25} {
+		binary.LittleEndian.PutUint32(p[dataOff+2*56+i*4:], math.Float32bits(v))
 	}
 	return p
 }
@@ -62,8 +85,10 @@ func qolUserData11(t *testing.T) []byte {
 	}{
 		{menu, 88, 3.8}, {menu, 88 + 0x38, 420}, {menu, 88 + 0x70, 50}, {menu, 88 + 0x74, 50},
 		{menu, 88 + 0xC8, 0.5}, {game, 88 + 0x220, 0.5},
-		{camera, 0xC8, 3.8}, {camera, 0xC8 + 0x14, 48},
-		{camera, 0xC8 + 256, 4.5}, {camera, 0xC8 + 256 + 0x14, 54.5},
+		{camera, 0xF8, 3.8}, {camera, 0xF8 + 0x0C, 1.45}, {camera, 0xF8 + 0x14, 48},
+		{camera, 0xF8 + 128, 4.5}, {camera, 0xF8 + 128 + 0x0C, 1.87}, {camera, 0xF8 + 128 + 0x14, 54.5},
+		{camera, 0xF8 + 256, 4.5}, {camera, 0xF8 + 256 + 0x0C, 1.87}, {camera, 0xF8 + 256 + 0x14, 54.5},
+		{camera, 0xF8 + 512, 4}, {camera, 0xF8 + 512 + 0x0C, 1.65}, {camera, 0xF8 + 512 + 0x14, 48},
 	} {
 		binary.LittleEndian.PutUint32(v.param[v.off:], math.Float32bits(v.value))
 	}
@@ -91,6 +116,11 @@ func qolUserData11(t *testing.T) []byte {
 		nameOff += 2
 		copy(bnd4[f.off:], f.content)
 	}
+
+	// The second entry of the fixture is PhantomParam.
+	phantom := qolPhantom()
+	binary.LittleEndian.PutUint64(bnd4[0x40+0x24+8:], uint64(len(phantom)))
+	copy(bnd4[binary.LittleEndian.Uint32(bnd4[0x40+0x24+24:]):], phantom)
 
 	ud11 := goodSummonRegulation.userData11(t)
 	block, err := aes.NewCipher([]byte{
@@ -129,15 +159,18 @@ func qolState(t *testing.T, app *App) (switches map[string]string, sliders map[s
 }
 
 var qolChange = core.QualityOfLifeChange{
-	Switches: map[string]bool{"spirits": true, "respawn": true, "map": false},
-	Sliders:  map[string]float32{"torrentFov": 50.5, "footDistance": 6, "footFov": 48},
+	Switches: map[string]bool{"spiritColour": true, "spirits": true, "respawn": true, "map": false},
+	Sliders: map[string]float32{
+		"torrentFov": 50.5, "torrentHeight": 2.1, "footDistance": 6, "footHeight": 1.45, "footFov": 48,
+	},
 }
 
 func TestSetQualityOfLifeChangesOnlyUserData11(t *testing.T) {
 	ud11 := qolUserData11(t)
 	app := summonApp(t, false, ud11)
 	switches, sliders := qolState(t, app)
-	if switches["respawn"] != "off" || sliders["footDistance"] != 3.8 {
+	if switches["respawn"] != "off" || switches["spiritColour"] != "off" || sliders["footDistance"] != 3.8 ||
+		sliders["footHeight"] != 1.45 || sliders["torrentHeight"] != 1.87 {
 		t.Fatalf("vanilla = %v, %v", switches, sliders)
 	}
 	if !bytes.Equal(app.save.UserData11, ud11) {
@@ -149,7 +182,8 @@ func TestSetQualityOfLifeChangesOnlyUserData11(t *testing.T) {
 	}
 	switches, sliders = qolState(t, app)
 	if switches["respawn"] != "on" || switches["spirits"] != "on" || switches["map"] != "off" ||
-		sliders["footDistance"] != 6 || sliders["torrentFov"] != 50.5 {
+		switches["spiritColour"] != "on" || sliders["footDistance"] != 6 || sliders["torrentFov"] != 50.5 ||
+		sliders["footHeight"] != 1.45 || sliders["torrentHeight"] != 2.1 {
 		t.Fatalf("after = %v, %v", switches, sliders)
 	}
 	want := summonSave(ud11)
@@ -180,11 +214,14 @@ func TestSetQualityOfLifeJournal(t *testing.T) {
 		}
 		records := app.journal.Tail()
 
-		// Only real changes, in definition order: map and footFov kept their value.
+		// Only real changes, in definition order: map, footHeight and footFov kept
+		// their value.
 		want := [][3]string{
 			{"quality_of_life_respawn", "off", "on"},
 			{"quality_of_life_spirits", "off", "on"},
+			{"quality_of_life_spiritColour", "off", "on"},
 			{"quality_of_life_footDistance", "3.8", "6"},
+			{"quality_of_life_torrentHeight", "1.87", "2.1"},
 			{"quality_of_life_torrentFov", "54.5", "50.5"},
 		}
 		events := []string{coarse[0]}
