@@ -34,7 +34,7 @@ This chapter does **not** contain:
 - ✅ Helper API (`GetEventFlag`/`SetEventFlag`) — round-trip stable, used by 20+ callsites in `app_world.go`.
 - ✅ BST embed (`eventflag_bst.txt`, 11,919 entries — snapshot 2026-05-21) — generated offline from a script, embedded via `//go:embed`.
 - ✅ Precomputed lookup (`event_flags.go`, 865 entries `EventFlagInfo{Byte, Bit}` — snapshot 2026-05-21).
-- ⚠️ Boss multi-flag editing — **not implemented** (`SetEventFlag` sets a single bit; multi-flag is planned in `38-boss-multiflag.md`).
+- ✅ Boss multi-flag editing — `db.SetBossDefeated`, see [38](38-boss-multiflag.md).
 - ⚠️ PvP modular preset module E (Sites of Grace) — **not active** (warning "planned but not enabled" in `app_pvp.go:109`).
 - ⚠️ Summoning pools module D — flags are set, but the game runtime does not honor them (see `42-summoning-pools-bug.md`).
 
@@ -313,7 +313,7 @@ Side effects (companion flags, door flags, region flags, etc.) are realized by *
 | Grace companion flags (Gatefront 76111 → the same 4 IDs) | **SET-only asymmetric** — SET on visit, NEVER CLEAR | [47](47-site-of-grace-activation.md) |
 | Site of Grace `visited` flag (71xxx–76xxx) | Symmetric — the caller toggles freely | [47](47-site-of-grace-activation.md) |
 | DoorFlag (auto-open on SetGraceVisited) | Set together with grace; CLEAR together with grace | [47](47-site-of-grace-activation.md) |
-| Boss defeat flag (9xxx) | Symmetric single bit; ⚠️ a full defeat would require multi-flag (38-boss-multiflag.md) | [14](14-game-state.md), [38](38-boss-multiflag.md) |
+| Boss defeat flag (9xxx) | Copy of the kill flag; written with the full flag set of the boss | [14](14-game-state.md), [38](38-boss-multiflag.md) |
 | Map visible flag (62xxx) | Symmetric; revealBaseMap SETs the whole group | [27](27-map-reveal.md) |
 | Map fragment item-pickup flag (63xxx, 66xxx) | SET-only in the current code (no CLEAR-on-remove for container pickup flags) — `needs verification` whether this absence is intentional | [27](27-map-reveal.md), [50](50-item-companion-flags.md) |
 | Colosseum unlock (60xxx + global 6080/60100/69480) | Symmetric, but the global flags are shared between colosseums | [48](48-pvp-ready-modular-presets.md) |
@@ -333,7 +333,7 @@ Selected callsites of `db.SetEventFlag` / `db.GetEventFlag` in the current code 
 | Caller | Role | Typical ID range | Cross-ref |
 |---|---|---|---|
 | `GetGraces`/`SetGraceVisited` | Read+write grace visited; auto door flag + companion flags | 71000–76960 | [47](47-site-of-grace-activation.md) |
-| `GetBosses`/`SetBossDefeated` | Read+write boss defeat (single flag) | 9xxx (+DLC) | [14](14-game-state.md), [38](38-boss-multiflag.md) |
+| `GetBosses`/`SetBossDefeated`/`SetBossesDefeated` | Read+write boss state (full flag set) | [38](38-boss-multiflag.md) | [14](14-game-state.md), [38](38-boss-multiflag.md) |
 | `GetSummoningPools`/`SetSummoningPoolActivated` | Read+write pool activation | 670xxx | [48](48-pvp-ready-modular-presets.md), [42](42-summoning-pools-bug.md) |
 | `GetColosseums`/`SetColosseumUnlocked` | Read+write colosseum + global flags | 60xxx + 6080/60100/69480 | [48](48-pvp-ready-modular-presets.md) |
 | `GetCookbooks`/`SetCookbookUnlocked` | Read+write recipe unlock | 67xxx, 68xxx | — |
@@ -419,7 +419,7 @@ The tier-3 resolver (fallback) **does not validate** whether the ID is known. An
 
 | # | Risk | Severity | Mitigation |
 |---|---|---|---|
-| S1 | Setting a boss-defeat flag without the related flags (arena, quest, drop, world) = inconsistent state (Tier 1 ban-risk) | 🔴 high | Multi-flag planned in [38](38-boss-multiflag.md); current single-flag = best effort. UI warns via `RISK_INFO` "Kill All Bosses". |
+| S1 | Setting the 9xxx flag without the boss's other flags = inconsistent state, the boss stays alive | 🔴 high | `SetBossDefeated` writes the full set; see [38](38-boss-multiflag.md). |
 | S2 | CLEAR a grace companion flag (e.g., manually clearing 60100) while the player owns the Whistle via quest = quest regression | 🔴 high | Grace companion flags are SET-only by design (see [47](47-site-of-grace-activation.md)). Never call `SetEventFlag(60100, false)` manually. |
 | S3 | Setting an unknown ID (outside precomputed + BST) → the fallback formula hits a random bit | 🔴 high | Do not call `SetEventFlag` for a raw uint32 from the UI; always go through the domain API (`SetGraceVisited`, etc.). |
 | S4 | Bulk unlock (e.g., `Unlock All Graces`) without snapshot-undo → the user may not be able to revert | ⚠️ medium | The UI has Tier 1 confirmation (see [32](32-ban-risk-system.md)) + a save-level snapshot before Apply. |
@@ -459,7 +459,7 @@ No dedicated test for:
 
 | # | Limit / gap | Status | Note |
 |---|---|---|---|
-| L1 | Boss multi-flag editing | ❌ not implemented | See [38](38-boss-multiflag.md). Current = single flag 9xxx. |
+| L1 | Boss multi-flag editing | ✅ implemented | See [38](38-boss-multiflag.md). |
 | L2 | PvP modular preset module E (Sites of Grace) | ❌ placeholder | `app_pvp.go:109` warning "planned but not enabled". See [48](48-pvp-ready-modular-presets.md). |
 | L3 | Summoning pool runtime honor | ⚠️ flag set, but the game does not honor it | See [42](42-summoning-pools-bug.md). |
 | L4 | Validation of an unknown ID in `SetEventFlag` | ❌ none | Tier-3 fallback hits a random bit. `needs verification` on every change to an external ID. |
@@ -482,7 +482,7 @@ No dedicated test for:
 | Sites of Grace activation + companion flags (SET-only) | [47 — Sites of Grace Activation](47-site-of-grace-activation.md) |
 | Item companion flags (SET + CLEAR symmetric) | [50 — Item Companion Flags](50-item-companion-flags.md) |
 | Boss defeat flag + LastRestedGrace + ClearCount | [14 — Game State](14-game-state.md) |
-| Boss multi-flag design (planned) | [38 — Boss Multi-Flag](38-boss-multiflag.md) |
+| Boss kill and respawn | [38 — Boss Multi-Flag](38-boss-multiflag.md) |
 | PvP modular presets (regions/colosseums/map/pools/graces) | [48 — PvP Modular Presets](48-pvp-ready-modular-presets.md) |
 | Summoning pools runtime gap | [42 — Summoning Pools Bug](42-summoning-pools-bug.md) |
 | World state (FieldArea, WorldArea, WorldGeomMan, RendMan — read-only) | [16 — World State](16-world-state.md) |

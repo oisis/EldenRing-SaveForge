@@ -15,7 +15,7 @@ To define unambiguously:
 - which fields are write-capable via `SaveCharacter` / `CharacterViewModel`,
 - which fields are read-only (parse + verbatim round-trip without a setter),
 - what the relation is to World State ([16](16-world-state.md)) and Event Flags ([15](15-event-flags.md)),
-- what is planned or research-only (boss multi-flag → [38](38-boss-multiflag.md)).
+- what is planned or research-only.
 
 It does not duplicate the event flag helper API details (see [15](15-event-flags.md)), the World State subsystem map (see [16](16-world-state.md)), or the Sites of Grace activation flow (see [47](47-site-of-grace-activation.md)).
 
@@ -31,7 +31,7 @@ It does not duplicate the event flag helper API details (see [15](15-event-flags
 | `LastRestedGrace` write endpoint | ❌ **none** — explicit comment in `app_world.go:41` "Does not touch LastRestedGrace — the game updates that automatically on arrival" |
 | `TotalDeathsCount` write endpoint | ❌ none — read-only (verbatim round-trip) |
 | `CharacterType`, `InOnlineSessionFlag`, etc. | ❌ none — read-only verbatim |
-| Boss multi-flag editor | ❌ **planned only** — see [38](38-boss-multiflag.md) |
+| Boss multi-flag editor | ✅ — see [38](38-boss-multiflag.md) |
 | Frontend UI for NG+ (`clearCount`) | ✅ `DatabaseTab.tsx` (item caps scaling) — read-only display, NOT editor |
 | Test coverage | ✅ `section_eventflags_test.go`, `section_world_geom_test.go`, `pvp_test.go`, `tests/map_flags_test.go` (round-trip + EventFlagsOffset correctness) |
 
@@ -290,20 +290,10 @@ See [47](47-site-of-grace-activation.md). Critical distinction:
 
 ## 12. Boss / progression flags
 
-Boss state in the current code:
+- Read: `GetBosses(slotIndex)` returns all 211 encounters with `Defeated` and `Partial`.
+- Write: `SetBossDefeated` and `SetBossesDefeated` write the full flag set of each boss as one undo step.
 
-- **Read endpoint**: `GetBosses(slotIndex)` in `app_world.go:87` — returns the full list of bosses from `data.Bosses` with `Defeated=true/false` from the event flags bitfield.
-- **Write endpoint**: `SetBossDefeated(slotIndex, bossID, defeated)` in `app_world.go:113` — a single event flag SET/CLEAR.
-
-This is a **single-flag editor** — it operates on individual event flags per boss.
-
-The **boss multi-flag editor** (a complex sync of multiple flags per boss, e.g., cutscene flags + memory flags + reward flags) is **planned only**:
-
-- See [38-boss-multiflag.md](38-boss-multiflag.md).
-- The current code has NO multi-flag sync implementation.
-- The UI in `WorldTab.tsx` uses only the single-flag `SetBossDefeated`.
-
-`needs verification`: whether, with a "fake defeat" via a single event flag, the game re-triggers the boss cutscene or quests. The old doc and CHANGELOG suggest "yes for some bosses" — the boss multi-flag editor is planned as a fix.
+The flag groups, quest steps and special cases are described in [38-boss-multiflag.md](38-boss-multiflag.md).
 
 ## 13. Current implemented behavior
 
@@ -335,7 +325,7 @@ The 11 `PreEventFlagsScalars` fields are preserved by `Read`/`Write` per field. 
 
 | Area | Status | Location |
 |---|---|---|
-| Boss multi-flag editor | planned | [38-boss-multiflag.md](38-boss-multiflag.md) |
+| Boss multi-flag editor | ✅ | [38-boss-multiflag.md](38-boss-multiflag.md) |
 | `LastRestedGrace` write endpoint | none — the game manages it runtime, no planned change | n/a |
 | `TotalDeathsCount` / `CharacterType` / other `PreEventFlagsScalars` writes | none — read-only | n/a |
 | BonfireId ↔ Grace EventFlag mapping | none — not parsed from `regulation.bin` | `needs verification` |
@@ -447,7 +437,7 @@ A subsequent `WriteSave` writes the file to disk (with a `.sl2.YYYYMMDD_HHMMSS.b
 3. **`NotAloneFlag` boolean ranges** — `needs verification` what sets it (co-op, invasion, NPC summon?).
 4. **`UnkGameDataMan0x124`** — completely unknown.
 5. **Second occurrence of BonfireId in NetworkManager** — empirical, not parsed as a field.
-6. **Boss multi-flag editor** — planned, see [38](38-boss-multiflag.md).
+6. **Boss multi-flag editor** — ✅ implemented, see [38](38-boss-multiflag.md).
 7. **BonfireId ↔ Grace EventFlag mapping** — none in SaveForge.
 8. **ClearCount progression validator** — none; possible boss/quest desync.
 9. **NG+ event flags 50-57 as the single source of truth** — `needs verification` whether the game uses the flags or the `ClearCount` field.
@@ -465,7 +455,7 @@ A subsequent `WriteSave` writes the file to disk (with a `.sl2.YYYYMMDD_HHMMSS.b
 - [47-site-of-grace-activation.md](47-site-of-grace-activation.md) — Grace EventFlag (71xxx-76xxx) NS, disjoint from BonfireId.
 - [48-pvp-ready-modular-presets.md](48-pvp-ready-modular-presets.md) — PvP modular presets (world state orchestrator, not Game State).
 - [50-item-companion-flags.md](50-item-companion-flags.md) — item lifecycle hooks, side-effect on event flags.
-- [38-boss-multiflag.md](38-boss-multiflag.md) — the planned boss multi-flag editor.
+- [38-boss-multiflag.md](38-boss-multiflag.md) — boss kill and respawn.
 
 ## 20. Sources
 

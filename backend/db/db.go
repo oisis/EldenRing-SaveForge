@@ -136,6 +136,8 @@ type BossEntry struct {
 	Type        string `json:"type"`        // "main" or "field"
 	Remembrance bool   `json:"remembrance"` // drops Remembrance item
 	Defeated    bool   `json:"defeated"`
+	Partial     bool   `json:"partial"`               // flags disagree: some say dead, some say alive
+	WorldChange string `json:"worldChange,omitempty"` // permanent change of the world caused by the kill
 }
 
 // SummoningPoolEntry represents a Martyr Effigy with activation state.
@@ -1353,6 +1355,7 @@ var getAllBosses = sync.OnceValue(func() []BossEntry {
 			Region:      boss.Region,
 			Type:        boss.Type,
 			Remembrance: boss.Remembrance,
+			WorldChange: boss.WorldChange,
 		})
 	}
 	sort.Slice(bosses, func(i, j int) bool {

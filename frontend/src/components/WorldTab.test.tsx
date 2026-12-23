@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { db } from '../../wailsjs/go/models';
 
@@ -22,6 +22,7 @@ vi.mock('../../wailsjs/go/main/App', () => ({
     SetGraceVisited: vi.fn().mockResolvedValue(undefined),
     GetBosses: vi.fn().mockResolvedValue([]),
     SetBossDefeated: vi.fn().mockResolvedValue(undefined),
+    SetBossesDefeated: vi.fn().mockResolvedValue(undefined),
     GetSummoningPools: vi.fn().mockResolvedValue([]),
     SetSummoningPoolActivated: vi.fn().mockResolvedValue(undefined),
     GetColosseums: vi.fn().mockResolvedValue([]),
@@ -52,19 +53,27 @@ vi.mock('../../wailsjs/go/main/App', () => ({
     RecordDiagnosticWorldAction: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('../lib/toast', () => ({
+    default: { success: vi.fn(), error: vi.fn(), loading: vi.fn(), dismiss: vi.fn() },
+}));
+
 vi.mock('../state/safetyMode', () => ({
     useSafetyMode: () => ({ enabled: false, tier: 0, requireConfirmFor: () => false }),
 }));
 
 import {
+    GetBosses,
     GetGraces,
     GetMapProgress,
     GetQuestNPCs,
     GetQuestProgress,
+    SetBossDefeated,
+    SetBossesDefeated,
     SetGraceVisited,
     SetMapFlag,
     SetQuestStep,
 } from '../../wailsjs/go/main/App';
+import toast from '../lib/toast';
 import { WorldTab } from './WorldTab';
 
 const mockQuestData: db.QuestNPC = {
@@ -288,5 +297,170 @@ describe('WorldTab state across characters and refreshes', () => {
 
         rerender(<WorldTab charIdx={1} saveDataRevision={1} />);
         await waitFor(() => expect(SetMapFlag).toHaveBeenCalledWith(1, 82001, true));
+    });
+});
+
+describe('WorldTab Bosses', () => {
+    const boss = (id: number, name: string, extra: Partial<db.BossEntry> = {}) =>
+        ({ id, name, region: 'Limgrave', type: 'field', remembrance: false, defeated: false, partial: false, ...extra }) as db.BossEntry;
+    const onMutate = vi.fn();
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.clear();
+        sessionStorage.clear();
+        vi.mocked(GetQuestNPCs).mockResolvedValue([]);
+    });
+
+    const openBosses = async (bosses: db.BossEntry[]) => {
+        vi.mocked(GetBosses).mockResolvedValue(bosses);
+        render(<WorldTab charIdx={0} onMutate={onMutate} />);
+        fireEvent.click(await screen.findByRole('button', { name: /^progress$/i }));
+        fireEvent.click(await screen.findByText('Bosses'));
+    };
+    const expandRegion = () => fireEvent.click(screen.getByRole('button', { name: 'Limgrave' }));
+    const checkbox = (name: string) => screen.getByText(name).closest('label')!.querySelector('input')!;
+
+    it('kills all with one bulk call for alive and partial bosses', async () => {
+        await openBosses([
+            boss(1, 'Alive Boss'),
+            boss(2, 'Dead Boss', { defeated: true }),
+            boss(3, 'Half Boss', { defeated: true, partial: true }),
+        ]);
+        fireEvent.click(screen.getByRole('button', { name: 'Kill All' }));
+        await waitFor(() => expect(onMutate).toHaveBeenCalledTimes(1));
+        expect(SetBossesDefeated).toHaveBeenCalledTimes(1);
+        expect(SetBossesDefeated).toHaveBeenCalledWith(0, [1, 3], true);
+        expect(SetBossDefeated).not.toHaveBeenCalled();
+    });
+
+    it('respawns a region with one bulk call for dead and partial bosses', async () => {
+        await openBosses([
+            boss(1, 'Alive Boss'),
+            boss(2, 'Dead Boss', { defeated: true }),
+            boss(3, 'Half Boss', { partial: true }),
+        ]);
+        fireEvent.click(screen.getByRole('button', { name: 'Respawn' }));
+        await waitFor(() => expect(SetBossesDefeated).toHaveBeenCalledWith(0, [2, 3], false));
+        expect(SetBossesDefeated).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-reads bosses after a single kill, showing other bosses it changed', async () => {
+        await openBosses([boss(1, 'Margit'), boss(2, 'Morgott')]);
+        expandRegion();
+        vi.mocked(GetBosses).mockResolvedValue([boss(1, 'Margit', { defeated: true }), boss(2, 'Morgott', { defeated: true })]);
+        fireEvent.click(checkbox('Morgott'));
+        await waitFor(() => expect(checkbox('Margit')).toBeChecked());
+        expect(SetBossDefeated).toHaveBeenCalledWith(0, 2, true);
+        expect(onMutate).toHaveBeenCalledTimes(1);
+    });
+
+    it('marks a partial boss and offers Kill to complete it', async () => {
+        await openBosses([boss(1, 'Half Boss', { defeated: true, partial: true })]);
+        expandRegion();
+        expect(screen.getByText('Incomplete')).toHaveAttribute(
+            'title', 'Some defeat flags are set and some are not. Kill or respawn the boss to fix it.');
+        fireEvent.click(screen.getByRole('button', { name: 'Kill' }));
+        await waitFor(() => expect(SetBossesDefeated).toHaveBeenCalledWith(0, [1], true));
+    });
+
+    it('asks before a world-changing kill; cancel does nothing and confirm kills', async () => {
+        await openBosses([boss(1, 'Maliketh', { worldChange: 'Leyndell becomes the Ashen Capital' })]);
+        expandRegion();
+        expect(screen.getByText('World')).toHaveAttribute('title', 'Leyndell becomes the Ashen Capital');
+
+        fireEvent.click(checkbox('Maliketh'));
+        expect(screen.getByRole('dialog')).toHaveTextContent('Maliketh: Leyndell becomes the Ashen Capital');
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(SetBossDefeated).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Kill All' }));
+        expect(SetBossesDefeated).not.toHaveBeenCalled();
+        fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Kill' }));
+        await waitFor(() => expect(SetBossesDefeated).toHaveBeenCalledWith(0, [1], true));
+    });
+
+    it('cancels the world change question with Escape', async () => {
+        await openBosses([boss(1, 'Maliketh', { worldChange: 'Leyndell becomes the Ashen Capital' })]);
+        fireEvent.click(screen.getByRole('button', { name: 'Kill All' }));
+        expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(SetBossesDefeated).not.toHaveBeenCalled();
+    });
+
+    it('asks also when a dead boss with missing flags would change the world', async () => {
+        await openBosses([boss(1, 'Maliketh', { defeated: true, partial: true, worldChange: 'Leyndell becomes the Ashen Capital' })]);
+        fireEvent.click(screen.getByRole('button', { name: 'Kill All' }));
+        expect(screen.getByRole('dialog')).toHaveTextContent('Ashen Capital');
+        expect(SetBossesDefeated).not.toHaveBeenCalled();
+    });
+
+    it('limits Kill All to the bosses matching the text filter', async () => {
+        await openBosses([boss(1, 'Tree Sentinel'), boss(2, 'Margit'), boss(3, 'Ulcerated Tree Spirit')]);
+        fireEvent.change(screen.getByRole('textbox', { name: 'Filter bosses' }), { target: { value: 'tree' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Kill All' }));
+        await waitFor(() => expect(SetBossesDefeated).toHaveBeenCalledWith(0, [1, 3], true));
+    });
+
+    it('keeps the shown state and skips onMutate when the call is rejected', async () => {
+        await openBosses([boss(1, 'Margit')]);
+        expandRegion();
+        vi.mocked(SetBossDefeated).mockRejectedValueOnce(new Error('boom'));
+        fireEvent.click(checkbox('Margit'));
+        await waitFor(() => expect(toast.error).toHaveBeenCalled());
+        expect(checkbox('Margit')).not.toBeChecked();
+        expect(onMutate).not.toHaveBeenCalled();
+        expect(GetBosses).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-reads graces and the selected quest, which a kill can change too', async () => {
+        vi.mocked(GetQuestNPCs).mockResolvedValue(['Ranni']);
+        vi.mocked(GetQuestProgress).mockResolvedValue(mockQuestData);
+        await openBosses([boss(1, 'Margit')]);
+        expandRegion();
+        fireEvent.click(screen.getByText('NPC Quests'));
+        fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'Ranni' } });
+        await waitFor(() => expect(GetQuestProgress).toHaveBeenCalledTimes(1));
+        vi.mocked(GetGraces).mockClear();
+        fireEvent.click(checkbox('Margit'));
+        await waitFor(() => expect(GetQuestProgress).toHaveBeenCalledTimes(2));
+        expect(GetQuestProgress).toHaveBeenLastCalledWith(0, 'Ranni');
+        expect(GetGraces).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores an older reload that answers after a newer one', async () => {
+        const alive = [boss(1, 'Margit'), boss(2, 'Morgott')];
+        await openBosses(alive);
+        expandRegion();
+        let answerFirst!: (b: db.BossEntry[]) => void;
+        vi.mocked(GetBosses)
+            .mockImplementationOnce(() => new Promise(r => { answerFirst = r; }))
+            .mockResolvedValue([boss(1, 'Margit', { defeated: true }), boss(2, 'Morgott', { defeated: true })]);
+        fireEvent.click(checkbox('Margit'));
+        await waitFor(() => expect(GetBosses).toHaveBeenCalledTimes(2));
+        fireEvent.click(checkbox('Morgott'));
+        await waitFor(() => expect(checkbox('Morgott')).toBeChecked());
+        await act(async () => answerFirst([boss(1, 'Margit', { defeated: true }), boss(2, 'Morgott')]));
+        expect(checkbox('Morgott')).toBeChecked();
+    });
+
+    it('shows an active text filter in the collapsed header and drops it for another character', async () => {
+        vi.mocked(GetBosses).mockResolvedValue([boss(1, 'Tree Sentinel'), boss(2, 'Margit')]);
+        const { rerender } = render(<WorldTab charIdx={0} />);
+        fireEvent.click(await screen.findByRole('button', { name: /^progress$/i }));
+        fireEvent.click(await screen.findByText('Bosses'));
+        const typeFilter = () => fireEvent.change(screen.getByRole('textbox', { name: 'Filter bosses' }), { target: { value: 'tree' } });
+        typeFilter();
+        fireEvent.click(screen.getByText('Bosses'));
+        expect(screen.queryByRole('textbox', { name: 'Filter bosses' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: /^filtered: 1/i }));
+        expect(screen.queryByRole('button', { name: /^filtered/i })).toBeNull();
+
+        fireEvent.click(screen.getByText('Bosses'));
+        typeFilter();
+        rerender(<WorldTab charIdx={1} />);
+        await waitFor(() => expect(screen.queryByRole('button', { name: /^filtered/i })).toBeNull());
     });
 });

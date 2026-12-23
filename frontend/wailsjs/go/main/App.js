@@ -630,6 +630,10 @@ export function SetBossDefeated(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetBossDefeated'](arg1, arg2, arg3);
 }
 
+export function SetBossesDefeated(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetBossesDefeated'](arg1, arg2, arg3);
+}
+
 export function SetCharacterGender(arg1, arg2) {
   return window['go']['main']['App']['SetCharacterGender'](arg1, arg2);
 }
