@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [1.10.0] - 2026-12-23
 
+Video, every setting before and after: https://youtu.be/a4G_GS99V2Y
+
 ### fix(world): killed bosses are dead in the game
 
 Killing a boss in the Bosses section set one flag, and the boss was still standing
