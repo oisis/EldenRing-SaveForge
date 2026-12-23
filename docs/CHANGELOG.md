@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.10.1] - 2026-12-23
 
 ### feat(regulation): online world switches and own character colour
 
