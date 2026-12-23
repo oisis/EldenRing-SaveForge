@@ -9,7 +9,10 @@ import (
 	"io"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
+
+	"github.com/klauspost/compress/huff0"
 )
 
 // syntheticBND4 builds a minimal archive holding the named PARAM files.
@@ -300,4 +303,296 @@ func TestNetworkParamsRepairOldDFLT(t *testing.T) {
 	if len(decoded) != len(bnd4) {
 		t.Fatalf("regulation length = %d, want %d", len(decoded), len(bnd4))
 	}
+}
+
+// zstdSegment is one hand-built block and the bytes it decodes to.
+type zstdSegment struct{ block, plain []byte }
+
+func rawSegment(plain []byte) zstdSegment {
+	return zstdSegment{appendRawZSTDBlocks(nil, plain), plain}
+}
+
+// compressedBlock wraps a literals section in a compressed block with no sequences.
+func compressedBlock(literals []byte) []byte {
+	body := append(literals, 0)
+	block := append(makeRawBlockHeader(len(body), false), body...)
+	block[0] |= 2 << 1
+	return block
+}
+
+// rawLiteralsSegment is a compressed block that carries no Huffman tree at all.
+func rawLiteralsSegment(plain []byte) zstdSegment {
+	header := binary.LittleEndian.AppendUint16(nil, uint16(1<<2|len(plain)<<4))
+	return zstdSegment{compressedBlock(append(header, plain...)), plain}
+}
+
+// huffmanLiterals encodes a Huffman literals section: block type 2 with the tree
+// in front of the streams, or 3 (treeless) with the streams alone.
+func huffmanLiterals(kind int, four bool, size int, payload []byte) []byte {
+	format, width, headerSize := 0, 10, 3
+	switch largest := max(size, len(payload)); {
+	case !four:
+	case largest < 1<<10:
+		format = 1
+	case largest < 1<<14:
+		format, width, headerSize = 2, 14, 4
+	default:
+		format, width, headerSize = 3, 18, 5
+	}
+	h := uint64(kind) | uint64(format)<<2 | uint64(size)<<4 | uint64(len(payload))<<(4+width)
+	return append(binary.LittleEndian.AppendUint64(nil, h)[:headerSize], payload...)
+}
+
+// huffmanTable is one Huffman tree and the streams coded with it.
+type huffmanTable struct {
+	scratch huff0.Scratch
+	four    bool
+	tree    []byte
+}
+
+func (h *huffmanTable) compress(t *testing.T, plain []byte) []byte {
+	t.Helper()
+	compress := huff0.Compress1X
+	if h.four {
+		compress = huff0.Compress4X
+	}
+	h.scratch.Out = nil
+	out, _, err := compress(plain, &h.scratch)
+	if err != nil {
+		t.Fatalf("huff0: %v", err)
+	}
+	return bytes.Clone(out)
+}
+
+// newHuffmanTable returns the table built from plain and the block that carries it.
+func newHuffmanTable(t *testing.T, four bool, plain []byte) (*huffmanTable, zstdSegment) {
+	t.Helper()
+	h := &huffmanTable{four: four}
+	out := h.compress(t, plain)
+	h.tree = bytes.Clone(h.scratch.OutTable)
+	h.scratch.Reuse = huff0.ReusePolicyMust
+	return h, zstdSegment{compressedBlock(huffmanLiterals(2, four, len(plain), out)), plain}
+}
+
+// treeless returns a block that reuses the table, and the same block as it must
+// look after it received a copy of the tree.
+func (h *huffmanTable) treeless(t *testing.T, plain []byte) (zstdSegment, []byte) {
+	t.Helper()
+	streams := h.compress(t, plain)
+	return zstdSegment{compressedBlock(huffmanLiterals(3, h.four, len(plain), streams)), plain},
+		compressedBlock(huffmanLiterals(2, h.four, len(plain), slices.Concat(h.tree, streams)))
+}
+
+// skewedBytes returns n compressible bytes using all of base..base+15.
+func skewedBytes(seed uint64, base byte, n int) []byte {
+	rng := rand.New(rand.NewPCG(seed, 7))
+	data := make([]byte, n)
+	for i := range data {
+		data[i] = base + byte(min(rng.ExpFloat64()*3, 15))
+		if i < 16 {
+			data[i] = base + byte(i)
+		}
+	}
+	return data
+}
+
+// crowdedTreeless builds a treeless block of 1023 bytes whose streams still fit
+// a 10-bit size field, but no longer do together with the tree.
+func crowdedTreeless(t *testing.T, four bool) (tree, reuser zstdSegment, restored []byte) {
+	t.Helper()
+	n := 8192
+	if !four {
+		n = 1023 // the most a single stream can hold
+	}
+	source := skewedBytes(10, 0, n)
+	for i := range n / 4 {
+		source[i*4] = byte(16 + i%112) // rare symbols: a long tree and long codes
+	}
+	table, tree := newHuffmanTable(t, four, source)
+	plain := skewedBytes(11, 0, 1023)
+	for i := 0; len(table.compress(t, plain)) <= 1023-len(table.tree); i++ {
+		plain[i] = byte(16 + i%112)
+	}
+	if n := len(table.compress(t, plain)); n > 1023 {
+		t.Fatalf("fixture: streams of %d bytes", n)
+	}
+	reuser, restored = table.treeless(t, plain)
+	return tree, reuser, restored
+}
+
+// joinZSTDSegments concatenates the blocks and marks the final one as last.
+func joinZSTDSegments(segments []zstdSegment) (blocks, plain []byte) {
+	for i, s := range segments {
+		block := bytes.Clone(s.block)
+		if i == len(segments)-1 {
+			block[0] |= 1
+		}
+		blocks = append(blocks, block...)
+		plain = append(plain, s.plain...)
+	}
+	return blocks, plain
+}
+
+// Replacing a block with a Huffman tree must not spread to the blocks that reuse
+// the tree: the first of them receives a copy instead.
+func TestPatchZSTDStreamKeepsHuffmanTree(t *testing.T) {
+	const size = 4096
+	raw := func(seed uint64) zstdSegment { return rawSegment(skewedBytes(seed, 0, size)) }
+
+	// table is carried by the block "tree", which most cases patch.
+	table, tree := newHuffmanTable(t, true, skewedBytes(1, 0, size))
+	next, nextRestored := table.treeless(t, skewedBytes(2, 0, size))
+	second, _ := table.treeless(t, skewedBytes(3, 0, size))
+	single, singleTree := newHuffmanTable(t, false, skewedBytes(4, 0, 600))
+	singleNext, singleRestored := single.treeless(t, skewedBytes(5, 0, 600))
+	other, otherTree := newHuffmanTable(t, true, skewedBytes(6, 100, size))
+	otherNext, otherRestored := other.treeless(t, skewedBytes(7, 100, size))
+
+	fourTree, fourNext, fourRestored := crowdedTreeless(t, true)
+	if got := fourRestored[3] >> 2 & 3; fourNext.block[3]>>2&3 != 1 || got != 2 {
+		t.Fatalf("fixture: size format %d, want a widening from 1 to 2", got)
+	}
+	fullTree, fullNext, _ := crowdedTreeless(t, false)
+
+	// One literal, a 3-byte repeat of it, then the other literals. The second
+	// block also repeats two symbol tables of the first.
+	withSequence := func(s zstdSegment, sequences ...byte) zstdSegment {
+		body := append(bytes.Clone(s.block[3:len(s.block)-1]), sequences...)
+		block := append(makeRawBlockHeader(len(body), false), body...)
+		block[0] |= 2 << 1
+		return zstdSegment{block, slices.Concat(bytes.Repeat(s.plain[:1], 4), s.plain[1:])}
+	}
+	tables := withSequence(tree, 1, 1<<6|1<<4|1<<2, 1, 0, 0, 1)
+	reusedTables := withSequence(next, 1, 3<<6|3<<4|1<<2, 0, 1)
+
+	for _, tc := range []struct {
+		name     string
+		segments []zstdSegment
+		from, to int            // segments that end up stored as Raw blocks
+		patch    []int          // segments with a changed byte
+		changed  map[int][]byte // other segments that must differ
+	}{
+		{
+			name:     "next block reuses the tree",
+			segments: []zstdSegment{raw(20), tree, next, raw(21), raw(22)},
+			from:     1, to: 1, patch: []int{1},
+			changed: map[int][]byte{2: nextRestored},
+		},
+		{
+			name:     "single stream",
+			segments: []zstdSegment{raw(20), singleTree, singleNext, raw(22)},
+			from:     1, to: 1, patch: []int{1},
+			changed: map[int][]byte{2: singleRestored},
+		},
+		{
+			name: "later block reuses the tree, only the first one changes",
+			segments: []zstdSegment{raw(20), tree, raw(21), rawLiteralsSegment(skewedBytes(23, 0, 500)),
+				next, second, raw(22)},
+			from: 1, to: 1, patch: []int{1},
+			changed: map[int][]byte{4: nextRestored},
+		},
+		{
+			name:     "the reusing block is the last one",
+			segments: []zstdSegment{raw(20), tree, next},
+			from:     1, to: 1, patch: []int{1},
+			changed: map[int][]byte{2: nextRestored},
+		},
+		{
+			name:     "two patched blocks, the latest tree wins",
+			segments: []zstdSegment{raw(20), tree, otherTree, otherNext, raw(22)},
+			from:     1, to: 2, patch: []int{1, 2},
+			changed: map[int][]byte{3: otherRestored},
+		},
+		{
+			name:     "four-stream header widens",
+			segments: []zstdSegment{raw(20), fourTree, fourNext, raw(22)},
+			from:     1, to: 1, patch: []int{1},
+			changed: map[int][]byte{2: fourRestored},
+		},
+		{
+			name:     "not lost: next Huffman block has its own tree",
+			segments: []zstdSegment{raw(20), tree, otherTree, otherNext, raw(22)},
+			from:     1, to: 1, patch: []int{1},
+		},
+		{
+			name:     "not lost: patched block is Raw",
+			segments: []zstdSegment{raw(20), tree, raw(21), next, raw(22)},
+			from:     2, to: 2, patch: []int{2},
+		},
+		{
+			name:     "not lost: patched block has raw literals",
+			segments: []zstdSegment{raw(20), tree, rawLiteralsSegment(skewedBytes(23, 0, 500)), next, raw(22)},
+			from:     2, to: 2, patch: []int{2},
+		},
+		{
+			name:     "not lost: patched block is treeless itself",
+			segments: []zstdSegment{raw(20), tree, next, second, raw(22)},
+			from:     2, to: 2, patch: []int{2},
+		},
+		{
+			name:     "fallback: no room in a single-stream size field",
+			segments: []zstdSegment{raw(20), fullTree, fullNext, raw(22)},
+			from:     1, to: 2, patch: []int{1},
+		},
+		{
+			name:     "fallback: symbol tables are reused as well",
+			segments: []zstdSegment{raw(20), tables, reusedTables, raw(22)},
+			from:     1, to: 2, patch: []int{1},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks, plain := joinZSTDSegments(tc.segments)
+			dcx := zstdDCX(t, plain, blocks)
+			if got, err := decompressDCX(dcx, dcxFormatZSTD); err != nil || !bytes.Equal(got, plain) {
+				t.Fatalf("fixture does not decode: %v", err)
+			}
+
+			// The expected stream: the same segments, with the changes applied.
+			patched := bytes.Clone(plain)
+			want := slices.Clone(tc.segments)
+			first, offset := 0, 0
+			for i, s := range tc.segments {
+				if slices.Contains(tc.patch, i) {
+					if first == 0 {
+						first = offset
+					}
+					patched[offset] ^= 0xFF
+				}
+				offset += len(s.plain)
+			}
+			for i, block := range tc.changed {
+				want[i].block = block
+			}
+			start := plainLen(tc.segments[:tc.from])
+			end := plainLen(tc.segments[:tc.to+1])
+			want = slices.Concat(want[:tc.from], []zstdSegment{rawSegment(patched[start:end])}, want[tc.to+1:])
+			wantBlocks, _ := joinZSTDSegments(want)
+			wantDCX := zstdDCX(t, patched, wantBlocks)
+
+			lastPatched := plainLen(tc.segments[:tc.patch[len(tc.patch)-1]])
+			// Spare room, as in the save.
+			got, err := patchZSTDStreamRawBlock(append(dcx, make([]byte, 1<<17)...), patched, first, lastPatched)
+			if err != nil {
+				t.Fatalf("patchZSTDStreamRawBlock: %v", err)
+			}
+			if decoded, err := decompressDCX(got, dcxFormatZSTD); err != nil || !bytes.Equal(decoded, patched) {
+				t.Fatalf("result does not decode to the patched data: %v", err)
+			}
+			if !bytes.Equal(got[76:], wantDCX[76:]) {
+				same := 0
+				for same < min(len(got), len(wantDCX))-76 && got[76+same] == wantDCX[76+same] {
+					same++
+				}
+				t.Errorf("stream grew from %d to %d bytes, want %d; first difference at %d",
+					len(dcx)-76, len(got)-76, len(wantDCX)-76, same)
+			}
+		})
+	}
+}
+
+func plainLen(segments []zstdSegment) (n int) {
+	for _, s := range segments {
+		n += len(s.plain)
+	}
+	return n
 }

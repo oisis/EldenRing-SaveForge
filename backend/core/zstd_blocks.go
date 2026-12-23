@@ -4,11 +4,13 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/bits"
+	"slices"
 )
 
 // Block-level reader for the ZSTD frame of regulation.bin (RFC 8878). It decodes
 // only what replacing a block needs: how many bytes each block produces and the
-// repeat-offset history it leaves to the next one. Literals are never decoded.
+// repeat-offset history it leaves to the next one, and moves a Huffman tree from
+// a replaced block to a later one. Literals are never decoded.
 
 type zstdBlock struct {
 	streamStart, streamEnd int
@@ -228,31 +230,8 @@ func (st *zstdState) readBlock(data []byte) (int, error) {
 	if len(data) < 2 {
 		return 0, errCorrupt
 	}
-	var header [8]byte
-	copy(header[:], data)
-	h := binary.LittleEndian.Uint64(header[:])
-	sizeFormat := h >> 2 & 3
-	var literals, skip int
-	switch litType := h & 3; litType {
-	case 0, 1: // raw, RLE
-		switch sizeFormat {
-		case 1:
-			literals, skip = int(h>>4&0xFFF), 2
-		case 3:
-			literals, skip = int(h>>4&0xFFFFF), 3
-		default:
-			literals, skip = int(h>>3&0x1F), 1
-		}
-		if litType == 0 {
-			skip += literals
-		} else {
-			skip++
-		}
-	default: // Huffman-coded, with or without its own tree
-		width, headerSize := [4]uint{10, 10, 14, 18}[sizeFormat], [4]int{3, 3, 4, 5}[sizeFormat]
-		mask := uint64(1)<<width - 1
-		literals, skip = int(h>>4&mask), headerSize+int(h>>(4+width)&mask)
-	}
+	literals := readZSTDLiterals(data)
+	skip := literals.headerSize + literals.compressedSize
 	if skip >= len(data) {
 		return 0, errCorrupt
 	}
@@ -260,7 +239,7 @@ func (st *zstdState) readBlock(data []byte) (int, error) {
 
 	sequences, used := int(data[0]), 1
 	if sequences == 0 {
-		return literals, nil
+		return literals.size, nil
 	}
 	if len(data) < 4 {
 		return 0, errCorrupt
@@ -309,7 +288,7 @@ func (st *zstdState) readBlock(data []byte) (int, error) {
 	}
 	r := reverseBits{data, (len(data)-1)*8 + bits.Len8(data[len(data)-1]) - 1}
 	ll, of, ml := r.read(uint8(st.ll.log)), r.read(uint8(st.of.log)), r.read(uint8(st.ml.log))
-	produced := literals
+	produced := literals.size
 	for i := range sequences {
 		le, oe, me := st.ll.entries[ll], st.of.entries[of], st.ml.entries[ml]
 		offsetValue := uint32(1)<<oe.symbol + r.read(oe.symbol)
@@ -326,6 +305,145 @@ func (st *zstdState) readBlock(data []byte) (int, error) {
 		return 0, errCorrupt
 	}
 	return produced, nil
+}
+
+// Literals_Block_Type values (RFC 8878 3.1.1.3.1.1).
+const (
+	zstdLiteralsRaw      = 0
+	zstdLiteralsRLE      = 1
+	zstdLiteralsHuffman  = 2 // carries its own Huffman tree
+	zstdLiteralsTreeless = 3 // reuses the tree of an earlier block
+)
+
+// Field width and header length of Huffman-coded literals, by Size_Format.
+var (
+	zstdHuffmanSizeBits   = [4]int{10, 10, 14, 18}
+	zstdHuffmanHeaderSize = [4]int{3, 3, 4, 5}
+)
+
+const zstdMaxBlockSize = 128 * 1024
+
+// zstdLiterals is the header of the literals section of a compressed block.
+type zstdLiterals struct {
+	kind, sizeFormat int
+	headerSize       int
+	size             int // decompressed
+	compressedSize   int // bytes following the header
+}
+
+func readZSTDLiterals(body []byte) zstdLiterals {
+	var header [8]byte
+	copy(header[:], body)
+	h := binary.LittleEndian.Uint64(header[:])
+	l := zstdLiterals{kind: int(h & 3), sizeFormat: int(h >> 2 & 3)}
+	switch l.kind {
+	case zstdLiteralsRaw, zstdLiteralsRLE:
+		switch l.sizeFormat {
+		case 1:
+			l.size, l.headerSize = int(h>>4&0xFFF), 2
+		case 3:
+			l.size, l.headerSize = int(h>>4&0xFFFFF), 3
+		default:
+			l.size, l.headerSize = int(h>>3&0x1F), 1
+		}
+		l.compressedSize = l.size
+		if l.kind == zstdLiteralsRLE {
+			l.compressedSize = 1
+		}
+	default:
+		width := zstdHuffmanSizeBits[l.sizeFormat]
+		mask := uint64(1)<<width - 1
+		l.headerSize = zstdHuffmanHeaderSize[l.sizeFormat]
+		l.size, l.compressedSize = int(h>>4&mask), int(h>>(4+width)&mask)
+	}
+	return l
+}
+
+// encodeHuffman returns the header bytes of Huffman-coded literals.
+func (l zstdLiterals) encodeHuffman() []byte {
+	width := zstdHuffmanSizeBits[l.sizeFormat]
+	h := uint64(l.kind) | uint64(l.sizeFormat)<<2 | uint64(l.size)<<4 | uint64(l.compressedSize)<<(4+width)
+	return binary.LittleEndian.AppendUint64(nil, h)[:l.headerSize]
+}
+
+// zstdHuffmanTree returns the Huffman tree description of a compressed block, or
+// nil when the block carries none.
+func zstdHuffmanTree(body []byte) []byte {
+	l := readZSTDLiterals(body)
+	end := l.headerSize + l.compressedSize
+	if l.kind != zstdLiteralsHuffman || l.compressedSize == 0 || end > len(body) {
+		return nil
+	}
+	// The first byte is the length of FSE-compressed weights, or from 128 up the
+	// number of 4-bit weights plus 127.
+	n := int(body[l.headerSize])
+	if n >= 128 {
+		n = (n - 127 + 1) / 2
+	}
+	if 1+n > l.compressedSize {
+		return nil
+	}
+	return body[l.headerSize : l.headerSize+1+n]
+}
+
+// addZSTDHuffmanTree turns the body of a treeless block into one that carries
+// tree. It reports false when the result cannot be encoded.
+func addZSTDHuffmanTree(body, tree []byte) ([]byte, bool) {
+	l := readZSTDLiterals(body)
+	if l.headerSize > len(body) {
+		return nil, false
+	}
+	streams := body[l.headerSize:]
+	l.kind, l.compressedSize = zstdLiteralsHuffman, l.compressedSize+len(tree)
+	for l.compressedSize >= 1<<zstdHuffmanSizeBits[l.sizeFormat] {
+		// Format 0 means a single stream and all wider ones mean four.
+		if l.sizeFormat == 0 || l.sizeFormat == 3 {
+			return nil, false
+		}
+		l.sizeFormat++
+		l.headerSize = zstdHuffmanHeaderSize[l.sizeFormat]
+	}
+	result := slices.Concat(l.encodeHuffman(), tree, streams)
+	return result, len(result) <= zstdMaxBlockSize
+}
+
+// restoreZSTDHuffmanTree returns the stream that follows blocks[last], for use
+// after blocks[first:last+1] were replaced with blocks without literals trees.
+// If a later block reuses a tree lost that way, it gets a copy of it. When that
+// is not possible the stream is returned unchanged.
+func restoreZSTDHuffmanTree(stream []byte, blocks []zstdBlock, first, last int) []byte {
+	rest := stream[blocks[last].streamEnd:]
+	var tree []byte
+	for _, b := range blocks[first : last+1] {
+		if b.btype != 2 {
+			continue
+		}
+		if t := zstdHuffmanTree(stream[b.streamStart+3 : b.streamEnd]); t != nil {
+			tree = t
+		}
+	}
+	if tree == nil {
+		return rest
+	}
+	for _, b := range blocks[last+1:] {
+		if b.btype != 2 {
+			continue
+		}
+		body := stream[b.streamStart+3 : b.streamEnd]
+		switch readZSTDLiterals(body).kind {
+		case zstdLiteralsHuffman:
+			return rest
+		case zstdLiteralsTreeless:
+			newBody, ok := addZSTDHuffmanTree(body, tree)
+			if !ok {
+				return rest
+			}
+			header := makeRawBlockHeader(len(newBody), b.last)
+			header[0] |= 2 << 1 // Block_Type: compressed
+			return slices.Concat(stream[blocks[last].streamEnd:b.streamStart], header, newBody, stream[b.streamEnd:])
+		}
+	}
+	return rest
 }
 
 // nextZSTDHistory applies one sequence to the repeat offsets (RFC 8878 3.1.1.5).

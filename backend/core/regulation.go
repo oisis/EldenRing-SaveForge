@@ -885,8 +885,10 @@ var errRegulationNoRoom = errors.New("patched regulation does not fit in the sav
 //
 // Later blocks may depend on state the replaced block left behind: the repeat
 // offsets (regulation 1.17), or its Huffman tree or symbol tables. The offsets are
-// restored in place. For the rest the range grows by one block at a time, until
-// the stream decodes to exactly bnd4.
+// restored in place, and a lost tree is copied into the first later block that
+// reuses it. When that is not enough (no room for the tree, or reused symbol
+// tables) the range grows by one block at a time, until the stream decodes to
+// exactly bnd4.
 func patchZSTDStreamRawBlock(regBlob, bnd4 []byte, firstPatchedBND4Offset, lastPatchedBND4Offset int) ([]byte, error) {
 	if len(regBlob) < 76 {
 		return nil, fmt.Errorf("regBlob too short for DCX header (%d bytes)", len(regBlob))
@@ -915,6 +917,7 @@ func patchZSTDStreamRawBlock(regBlob, bnd4 []byte, firstPatchedBND4Offset, lastP
 	start, before := blocks[first].outStart, blocks[first-1].history
 	// The frame's last block is never replaced, so no Raw block has to be marked last.
 	for ; last < len(blocks)-1; last++ {
+		rest := restoreZSTDHuffmanTree(stream, blocks, first, last)
 		// Plain Raw blocks first: regulation 1.16 needs nothing more.
 		for _, history := range [][3]uint32{before, blocks[last].history} {
 			newDCX := append(slices.Clone(regBlob[:76]), stream[:blocks[first].streamStart]...)
@@ -922,7 +925,7 @@ func patchZSTDStreamRawBlock(regBlob, bnd4 []byte, firstPatchedBND4Offset, lastP
 			if !ok {
 				continue
 			}
-			newDCX = append(newDCX, stream[blocks[last].streamEnd:]...)
+			newDCX = append(newDCX, rest...)
 			if len(newDCX) > len(regBlob) {
 				return nil, errRegulationNoRoom
 			}
