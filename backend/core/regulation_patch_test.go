@@ -447,6 +447,10 @@ func TestPatchZSTDStreamKeepsHuffmanTree(t *testing.T) {
 	singleNext, singleRestored := single.treeless(t, skewedBytes(5, 0, 600))
 	other, otherTree := newHuffmanTable(t, true, skewedBytes(6, 100, size))
 	otherNext, otherRestored := other.treeless(t, skewedBytes(7, 100, size))
+	// Both encodings of a tree description: 4-bit weights and FSE-compressed ones.
+	if table.tree[0] < 128 || other.tree[0] >= 128 {
+		t.Fatalf("fixture: tree descriptions start with %d and %d", table.tree[0], other.tree[0])
+	}
 
 	fourTree, fourNext, fourRestored := crowdedTreeless(t, true)
 	if got := fourRestored[3] >> 2 & 3; fourNext.block[3]>>2&3 != 1 || got != 2 {
@@ -587,6 +591,69 @@ func TestPatchZSTDStreamKeepsHuffmanTree(t *testing.T) {
 					len(dcx)-76, len(got)-76, len(wantDCX)-76, same)
 			}
 		})
+	}
+}
+
+// Regulation 1.17 needs both repairs at once: the block after the patched one
+// reuses its Huffman tree and repeats the offset it introduced.
+func TestPatchZSTDStreamKeepsTreeAndRepeatOffset(t *testing.T) {
+	const size, offset = 4096, 0x800
+	table, tree := newHuffmanTable(t, true, skewedBytes(1, 0, size))
+	next, nextRestored := table.treeless(t, skewedBytes(2, 0, size))
+	lead := rawSegment(skewedBytes(20, 0, size))
+	history := bytes.Clone(lead.plain) // everything decoded so far
+
+	// withMatch appends one sequence with RLE tables to a block without any: one
+	// literal, then a 3-byte match at distance offset. The sequence holds the
+	// offset code and the bitstream.
+	withMatch := func(block, literals []byte, sequence ...byte) zstdSegment {
+		body := append(bytes.Clone(block[3:len(block)-1]), 1, 1<<6|1<<4|1<<2, 1, sequence[0], 0)
+		body = append(body, sequence[1:]...)
+		result := append(makeRawBlockHeader(len(body), false), body...)
+		result[0] |= 2 << 1
+		at := len(history) + 1 - offset
+		plain := slices.Concat(literals[:1], history[at:at+3], literals[1:])
+		return zstdSegment{result, plain}
+	}
+	// Offset code 11: a new offset, stored as offset+3.
+	patchedBlock := withMatch(tree.block, tree.plain, 11, (offset+3)&0xFF, (offset+3)>>8)
+	history = append(history, patchedBlock.plain...)
+	// Offset code 0 after a literal: "repeat the last offset".
+	reuser := withMatch(next.block, next.plain, 0, 1)
+	restored := withMatch(nextRestored, next.plain, 0, 1)
+	history = append(history, reuser.plain...)
+	trail := rawSegment(skewedBytes(22, 0, size))
+
+	blocks, plain := joinZSTDSegments([]zstdSegment{lead, patchedBlock, reuser, trail})
+	dcx := zstdDCX(t, plain, blocks)
+	if got, err := decompressDCX(dcx, dcxFormatZSTD); err != nil || !bytes.Equal(got, plain) {
+		t.Fatalf("fixture does not decode: %v", err)
+	}
+
+	start, end := size, size+len(patchedBlock.plain)
+	patched := bytes.Clone(plain)
+	patched[start] ^= 0xFF
+	// The replaced block: its first byte, the match that restores the offset,
+	// and the rest.
+	wantBlocks, _ := joinZSTDSegments([]zstdSegment{
+		lead,
+		rawSegment(patched[start : start+1]),
+		{zstdMatchBlock(offset), patched[start+1 : start+4]},
+		rawSegment(patched[start+4 : end]),
+		{restored.block, reuser.plain},
+		trail,
+	})
+	wantDCX := zstdDCX(t, patched, wantBlocks)
+
+	got, err := patchZSTDStreamRawBlock(append(dcx, make([]byte, 1<<17)...), patched, start, start)
+	if err != nil {
+		t.Fatalf("patchZSTDStreamRawBlock: %v", err)
+	}
+	if decoded, err := decompressDCX(got, dcxFormatZSTD); err != nil || !bytes.Equal(decoded, patched) {
+		t.Fatalf("result does not decode to the patched data: %v", err)
+	}
+	if !bytes.Equal(got[76:], wantDCX[76:]) {
+		t.Errorf("stream is %d bytes, want %d", len(got)-76, len(wantDCX)-76)
 	}
 }
 

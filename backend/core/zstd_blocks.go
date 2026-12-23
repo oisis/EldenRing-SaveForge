@@ -404,7 +404,7 @@ func addZSTDHuffmanTree(body, tree []byte) ([]byte, bool) {
 		l.headerSize = zstdHuffmanHeaderSize[l.sizeFormat]
 	}
 	result := slices.Concat(l.encodeHuffman(), tree, streams)
-	return result, len(result) <= zstdMaxBlockSize
+	return result, len(result) < zstdMaxBlockSize
 }
 
 // restoreZSTDHuffmanTree returns the stream that follows blocks[last], for use
