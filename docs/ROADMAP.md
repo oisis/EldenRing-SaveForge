@@ -85,7 +85,7 @@
 
 ### Player Colours — tint of cooperators, invaders and Hunters (PS4 / PS5)
 - **Advanced → Player Colours**: six colours per role, written to `PhantomParam` rows 61, 60 and 70 with `core.PatchPlayerColour`; only six bytes per role change, and network presets are kept → spec/57
-- ⚠️ Colours still need a check in game
+- ⚠️ Green, turquoise and yellow checked in game on PC, one per role; not on a console → spec/57
 
 ### Quality of Life — shorter waiting and camera (PS4 / PS5)
 - **Advanced → Quality of Life**: faster respawn, longer compass range for map markers, faster world map, walking through spirit ashes, natural spirit ash colours, and camera distance, height and field of view on foot and on Torrent, written with `core.PatchQualityOfLife` → spec/58
