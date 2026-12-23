@@ -322,6 +322,10 @@ export function GetNetworkPreset(arg1) {
   return window['go']['main']['App']['GetNetworkPreset'](arg1);
 }
 
+export function GetOnlineWorld() {
+  return window['go']['main']['App']['GetOnlineWorld']();
+}
+
 export function GetPhysickEligibleItems() {
   return window['go']['main']['App']['GetPhysickEligibleItems']();
 }
@@ -688,6 +692,10 @@ export function SetMapRegionFlags(arg1, arg2, arg3) {
 
 export function SetNetworkParams(arg1) {
   return window['go']['main']['App']['SetNetworkParams'](arg1);
+}
+
+export function SetOnlineWorld(arg1) {
+  return window['go']['main']['App']['SetOnlineWorld'](arg1);
 }
 
 export function SetOwnedWeaponLevels(arg1, arg2, arg3) {

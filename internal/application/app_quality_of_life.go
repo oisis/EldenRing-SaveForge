@@ -74,34 +74,46 @@ func (a *App) setQualityOfLifeLocked(change core.QualityOfLifeChange) error {
 			changes = qualityOfLifeChanges(before, after)
 		}
 	}
+	a.storeRegulationLocked(actionAdvancedSetQualityOfLife, patched, changes)
+	return nil
+}
+
+// storeRegulationLocked puts a patched UserData11 into the save and journals the
+// changed settings, if there are any. It requires a.save != nil and a.saveMu held
+// for writing.
+func (a *App) storeRegulationLocked(action string, patched []byte, changes []characterFieldChange) {
 	if len(changes) == 0 {
 		a.save.UserData11 = patched
-		return nil
+		return
 	}
 
-	action := actionAdvancedSetQualityOfLife
 	a.journalAdvancedChangeBefore(action, changes)
 	a.journalAdvancedChangePlanned(action, changes)
 	a.save.UserData11 = patched
 	a.journalAdvancedChangeFinished(action, characterChangeSuccess, characterStageCompleted, changes)
-	return nil
 }
 
 // qualityOfLifeChanges lists the settings that differ, in definition order. Both
 // reads return the same settings in that order.
 func qualityOfLifeChanges(before, after *core.QualityOfLife) []characterFieldChange {
-	var changes []characterFieldChange
-	add := func(id, from, to string) {
-		if from != to {
-			changes = append(changes, characterFieldChange{Field: "quality_of_life_" + id, Before: from, After: to})
+	const prefix = "quality_of_life_"
+	changes := switchChanges(prefix, before.Switches, after.Switches)
+	number := func(v float32) string { return strconv.FormatFloat(float64(v), 'f', -1, 32) }
+	for i, s := range before.Sliders {
+		if from, to := number(s.Value), number(after.Sliders[i].Value); from != to {
+			changes = append(changes, characterFieldChange{Field: prefix + s.ID, Before: from, After: to})
 		}
 	}
-	number := func(v float32) string { return strconv.FormatFloat(float64(v), 'f', -1, 32) }
-	for i, s := range before.Switches {
-		add(s.ID, s.State, after.Switches[i].State)
-	}
-	for i, s := range before.Sliders {
-		add(s.ID, number(s.Value), number(after.Sliders[i].Value))
+	return changes
+}
+
+// switchChanges lists the switches that differ, in definition order.
+func switchChanges(prefix string, before, after []core.QualityOfLifeSwitch) []characterFieldChange {
+	var changes []characterFieldChange
+	for i, s := range before {
+		if to := after[i].State; s.State != to {
+			changes = append(changes, characterFieldChange{Field: prefix + s.ID, Before: s.State, After: to})
+		}
 	}
 	return changes
 }

@@ -277,10 +277,8 @@ type fieldWrite struct {
 // writes validates the whole change and lists its field values in definition
 // order.
 func (c QualityOfLifeChange) writes() ([]fieldWrite, error) {
-	for _, id := range slices.Sorted(maps.Keys(c.Switches)) {
-		if !slices.ContainsFunc(switchSettings, func(s switchSetting) bool { return s.id == id }) {
-			return nil, fmt.Errorf("unknown quality of life switch %q", id)
-		}
+	if err := checkSwitchIDs(switchSettings, c.Switches, "quality of life"); err != nil {
+		return nil, err
 	}
 	for _, id := range slices.Sorted(maps.Keys(c.Sliders)) {
 		if !slices.ContainsFunc(sliderSettings, func(s sliderSetting) bool { return s.id == id }) {
@@ -288,20 +286,7 @@ func (c QualityOfLifeChange) writes() ([]fieldWrite, error) {
 		}
 	}
 
-	var writes []fieldWrite
-	for _, s := range switchSettings {
-		on, requested := c.Switches[s.id]
-		if !requested {
-			continue
-		}
-		for _, f := range s.fields {
-			value := f.off
-			if on {
-				value = f.on
-			}
-			writes = append(writes, fieldWrite{f.paramField, value})
-		}
-	}
+	writes := switchWrites(switchSettings, c.Switches)
 	for _, s := range sliderSettings {
 		value, requested := c.Sliders[s.id]
 		if !requested {
@@ -318,11 +303,49 @@ func (c QualityOfLifeChange) writes() ([]fieldWrite, error) {
 	return writes, nil
 }
 
-// qualityOfLifeRegulation is an unpacked regulation and the BND4 offset of every
-// edited row.
-type qualityOfLifeRegulation struct {
+// checkSwitchIDs refuses a requested ID that no setting has. feature names the
+// settings in that refusal.
+func checkSwitchIDs(settings []switchSetting, requested map[string]bool, feature string) error {
+	for _, id := range slices.Sorted(maps.Keys(requested)) {
+		if !slices.ContainsFunc(settings, func(s switchSetting) bool { return s.id == id }) {
+			return fmt.Errorf("unknown %s switch %q", feature, id)
+		}
+	}
+	return nil
+}
+
+// switchWrites lists the field values of the requested switches in definition
+// order.
+func switchWrites(settings []switchSetting, requested map[string]bool) []fieldWrite {
+	var writes []fieldWrite
+	for _, s := range settings {
+		on, ok := requested[s.id]
+		if !ok {
+			continue
+		}
+		for _, f := range s.fields {
+			value := f.off
+			if on {
+				value = f.on
+			}
+			writes = append(writes, fieldWrite{f.paramField, value})
+		}
+	}
+	return writes
+}
+
+// paramRows is an unpacked regulation and the BND4 offset of every located row.
+type paramRows struct {
 	*ps4Regulation
-	rowOff    map[paramRow]int
+	rowOff map[paramRow]int
+}
+
+func newParamRows(ps4 *ps4Regulation) paramRows {
+	return paramRows{ps4, map[paramRow]int{}}
+}
+
+type qualityOfLifeRegulation struct {
+	paramRows
 	enemyRows []paramRow
 }
 
@@ -334,7 +357,7 @@ func openQualityOfLife(ud11 []byte) (*qualityOfLifeRegulation, error) {
 		return nil, err
 	}
 
-	reg := &qualityOfLifeRegulation{ps4Regulation: ps4, rowOff: map[paramRow]int{}}
+	reg := &qualityOfLifeRegulation{paramRows: newParamRows(ps4)}
 	for _, row := range qualityOfLifeRows {
 		if err := reg.locate(row); err != nil {
 			return nil, err
@@ -346,7 +369,7 @@ func openQualityOfLife(ud11 []byte) (*qualityOfLifeRegulation, error) {
 	return reg, reg.checkFinite()
 }
 
-func (r *qualityOfLifeRegulation) locate(row paramRow) error {
+func (r *paramRows) locate(row paramRow) error {
 	off, err := findParamRowOffset(r.bnd4, row.file, row.paramType, row.rowSize, row.id)
 	if err != nil {
 		return err
@@ -401,7 +424,7 @@ func (r *qualityOfLifeRegulation) checkFinite() error {
 	return nil
 }
 
-func (r *qualityOfLifeRegulation) value(f paramField) float32 {
+func (r *paramRows) value(f paramField) float32 {
 	off := r.rowOff[f.row] + f.offset
 	if f.bit == 0 {
 		return math.Float32frombits(binary.LittleEndian.Uint32(r.bnd4[off:]))
@@ -413,7 +436,7 @@ func (r *qualityOfLifeRegulation) value(f paramField) float32 {
 }
 
 // put stores a field value and returns the first and last offset of the field.
-func (r *qualityOfLifeRegulation) put(f paramField, value float32) (first, last int) {
+func (r *paramRows) put(f paramField, value float32) (first, last int) {
 	off := r.rowOff[f.row] + f.offset
 	if f.bit == 0 {
 		binary.LittleEndian.PutUint32(r.bnd4[off:], math.Float32bits(value))
@@ -426,7 +449,7 @@ func (r *qualityOfLifeRegulation) put(f paramField, value float32) (first, last 
 	return off, off
 }
 
-func (r *qualityOfLifeRegulation) switchState(s switchSetting) string {
+func (r *paramRows) switchState(s switchSetting) string {
 	on, off := true, true
 	for _, f := range s.fields {
 		value := r.value(f.paramField)

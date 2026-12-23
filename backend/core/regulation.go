@@ -612,7 +612,6 @@ func PatchNetworkParams(ud11 []byte, patch NetworkParamValues) ([]byte, error) {
 // firstBND4 and lastBND4 are the first and last changed BND4 offsets.
 func repackRegulation(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string, firstBND4, lastBND4 int) ([]byte, error) {
 	regStart := ud11RegulationOffset(ud11)
-	originalCiphertextLen := len(ud11) - regStart - 16
 
 	var newRegBlob []byte
 	var err error
@@ -625,12 +624,8 @@ func repackRegulation(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string, firs
 	// recalculate the MD5 below, so any valid recompression is accepted on PC.
 	if dcxFormat == dcxFormatZSTD && regStart == ud11UnkSize {
 		newRegBlob, err = patchZSTDStreamRawBlock(regBlob, bnd4Data, firstBND4, lastBND4)
-		if errors.Is(err, errRegulationNoRoom) {
-			return nil, fmt.Errorf("the save has no room left for this many game data changes, "+
-				"and setting other options back does not free space: %w", err)
-		}
 		if err != nil {
-			return nil, fmt.Errorf("rawblock patch: %w", err)
+			return nil, rawBlockPatchError(err)
 		}
 	} else {
 		newRegBlob, err = compressDCX(bnd4Data, dcxFormat)
@@ -638,6 +633,70 @@ func repackRegulation(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string, firs
 			return nil, fmt.Errorf("compress DCX: %w", err)
 		}
 	}
+
+	return sealRegulation(ud11, newRegBlob, bnd4Data, iv, dcxFormat)
+}
+
+// repackRegulationSmall is repackRegulation for settings spread over several
+// places of a PS4 save: each changed 64 KB cell is stored compressed, which
+// costs a few KB instead of about 60 KB. bnd4Data is the complete modified
+// archive; what changed is found by comparing it with regBlob.
+func repackRegulationSmall(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string) ([]byte, error) {
+	if dcxFormat != dcxFormatZSTD || ud11RegulationOffset(ud11) != ud11UnkSize {
+		return nil, fmt.Errorf("small blocks are supported on PS4 / PS5 saves with a ZSTD regulation only")
+	}
+	current, err := decompressDCX(regBlob, dcxFormat)
+	if err != nil {
+		return nil, fmt.Errorf("decompress DCX: %w", err)
+	}
+	if len(current) != len(bnd4Data) {
+		return nil, fmt.Errorf("the size of the regulation data changed, nothing was changed")
+	}
+
+	blob := regBlob
+	for start := 0; start < len(bnd4Data); start += zstdDecompBlockSize {
+		// Adjacent changed cells are replaced together.
+		end := start
+		for end < len(bnd4Data) {
+			next := min(end+zstdDecompBlockSize, len(bnd4Data))
+			if bytes.Equal(current[end:next], bnd4Data[end:next]) {
+				break
+			}
+			end = next
+		}
+		if end == start {
+			continue
+		}
+
+		newDCX, decoded, ok := patchZSTDStreamSmallBlocks(blob, current, bnd4Data, start, end)
+		if !ok {
+			decoded = slices.Clone(current)
+			copy(decoded[start:end], bnd4Data[start:end])
+			if newDCX, err = patchZSTDStreamRawBlock(blob, decoded, start, end-1); err != nil {
+				return nil, rawBlockPatchError(err)
+			}
+		}
+		// The length of the blob is the room the next range may fill.
+		blob, current = append(newDCX, make([]byte, len(regBlob)-len(newDCX))...), decoded
+	}
+
+	newRegBlob := blob[:76+int(binary.BigEndian.Uint32(blob[32:36]))]
+	return sealRegulation(ud11, newRegBlob, bnd4Data, iv, dcxFormat)
+}
+
+func rawBlockPatchError(err error) error {
+	if errors.Is(err, errRegulationNoRoom) {
+		return fmt.Errorf("the save has no room left for this many game data changes, "+
+			"and setting other options back does not free space: %w", err)
+	}
+	return fmt.Errorf("rawblock patch: %w", err)
+}
+
+// sealRegulation verifies newRegBlob against bnd4Data and encrypts it into a
+// copy of UserData11.
+func sealRegulation(ud11, newRegBlob, bnd4Data, iv []byte, dcxFormat string) ([]byte, error) {
+	regStart := ud11RegulationOffset(ud11)
+	originalCiphertextLen := len(ud11) - regStart - 16
 
 	// Never write a regulation that does not decode back to the intended data:
 	// raw-block patching can corrupt later blocks that depend on the replaced one.
@@ -936,6 +995,60 @@ func patchZSTDStreamRawBlock(regBlob, bnd4 []byte, firstPatchedBND4Offset, lastP
 		}
 	}
 	return nil, fmt.Errorf("no block layout decodes to the patched regulation")
+}
+
+// maxExtraZSTDCells bounds how far a compressed replacement grows before the
+// raw path takes over.
+const maxExtraZSTDCells = 4
+
+// patchZSTDStreamSmallBlocks replaces the cells [start, end) of current, the
+// data regBlob decodes to, with compressed blocks holding bnd4. It returns the
+// new DCX blob and the data it decodes to, which also takes over bnd4 in any
+// further cell the range had to include. It reports false when no layout decodes
+// correctly and fits.
+func patchZSTDStreamSmallBlocks(regBlob, current, bnd4 []byte, start, end int) ([]byte, []byte, bool) {
+	compSize := int(binary.BigEndian.Uint32(regBlob[32:36]))
+	if 76+compSize > len(regBlob) {
+		return nil, nil, false
+	}
+	stream := regBlob[76 : 76+compSize]
+	blocks, err := walkZSTDBlocks(stream, math.MaxInt)
+	if err != nil || len(blocks) == 0 || !blocks[len(blocks)-1].last || blocks[len(blocks)-1].outEnd != len(bnd4) {
+		return nil, nil, false
+	}
+	blockAt := func(offset int) int {
+		return slices.IndexFunc(blocks, func(b zstdBlock) bool { return offset < b.outEnd })
+	}
+
+	// An earlier edit may have left blocks that cross cell borders, so the range
+	// is widened until it starts and ends on one.
+	first, last := blockAt(start), blockAt(end-1)
+	for first > 0 && blocks[first].outStart%zstdDecompBlockSize != 0 {
+		first--
+	}
+	// The frame's last block is never replaced, so no new block has to be marked last.
+	for tried := 0; tried <= maxExtraZSTDCells && last < len(blocks)-1; last++ {
+		if blocks[last].outEnd%zstdDecompBlockSize != 0 {
+			continue
+		}
+		tried++
+		want := slices.Clone(current)
+		from, to := blocks[first].outStart, blocks[last].outEnd
+		copy(want[from:to], bnd4[from:to])
+		newStream, ok := compressZSTDCells(stream, blocks, want, first, last)
+		if !ok {
+			continue
+		}
+		newDCX := append(slices.Clone(regBlob[:76]), newStream...)
+		if len(newDCX) > len(regBlob) {
+			continue // the next cell may be an old raw block that shrinks
+		}
+		binary.BigEndian.PutUint32(newDCX[32:36], uint32(len(newStream)))
+		if decoded, err := decompressDCX(newDCX, dcxFormatZSTD); err == nil && bytes.Equal(decoded, want) {
+			return newDCX, want, true
+		}
+	}
+	return nil, nil, false
 }
 
 // makeRawBlockHeader returns the 3-byte ZSTD Raw block header for a block of dataSize bytes.

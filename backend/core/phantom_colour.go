@@ -8,7 +8,8 @@ import (
 // A player colour is the tint of another player's phantom. Each role edits its
 // own row of PhantomParam inside the regulation embedded in UserData11, on PS4
 // saves only. Only the six RGB bytes of that row change. The summon colour is
-// the colour of the cooperators.
+// the colour of the cooperators. The role "own" is the player's own character,
+// which edits a different field; see online_world.go.
 
 const (
 	phantomParamName = "PhantomParam.param"
@@ -78,6 +79,9 @@ func PatchSummonColour(ud11 []byte, id string) ([]byte, error) {
 
 // PlayerColourPalette returns a copy of the selectable colours of a role.
 func PlayerColourPalette(role string) ([]SummonColour, error) {
+	if role == ownRole {
+		return ownColourPalette(), nil
+	}
 	r, err := findPlayerColourRole(role)
 	if err != nil {
 		return nil, err
@@ -88,6 +92,9 @@ func PlayerColourPalette(role string) ([]SummonColour, error) {
 // ReadPlayerColour returns the palette ID stored in UserData11 for a role, or
 // "custom" when its row holds any other value. It never mutates its input.
 func ReadPlayerColour(ud11 []byte, role string) (string, error) {
+	if role == ownRole {
+		return readOwnColour(ud11)
+	}
 	r, err := findPlayerColourRole(role)
 	if err != nil {
 		return "", err
@@ -110,6 +117,9 @@ func ReadPlayerColour(ud11 []byte, role string) (string, error) {
 // returned unchanged. Any other change to a DFLT-compressed regulation is
 // refused.
 func PatchPlayerColour(ud11 []byte, role, id string) ([]byte, error) {
+	if role == ownRole {
+		return patchOwnColour(ud11, id)
+	}
 	r, err := findPlayerColourRole(role)
 	if err != nil {
 		return nil, err

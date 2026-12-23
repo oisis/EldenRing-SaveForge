@@ -36,6 +36,16 @@ const ROLES: {id: string; label: string; dot: string; colours?: ColourRole}[] = 
             ...roleBindings('hunters'),
         },
     },
+    {
+        id: 'own', label: 'Your character', dot: 'rgb(170, 170, 170)',
+        colours: {
+            heading: 'Your character',
+            description: 'Sets the glow of your own character on your screen.',
+            defaultColourId: 'none',
+            subject: 'Character colour',
+            ...roleBindings('own'),
+        },
+    },
 ];
 
 export function PlayerColoursTab({platform}: PlayerColoursTabProps) {
