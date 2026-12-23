@@ -19,7 +19,7 @@ After applying a network preset (invasions, summons, host) and uploading the mod
 | Checksum flag | off | on |
 | Window descriptor | present, 64 MB | different size |
 
-A different plaintext produces different ciphertext. The PS4 game validates ciphertext integrity (the AES-256-CBC encrypted block must be byte-for-byte identical to what it expects) and rejects the file, causing the crash.
+The PS4 game rejects the re-encoded frame. An earlier version of this document said that the console needs ciphertext identical to the original. That cannot be right, because the fix below changes the ciphertext too. The differences in the frame header are the suspected cause.
 
 **PC is not affected** because the PC game validates only the 16-byte MD5 prefix (covering `ud11[0x10:]`), which is recalculated after patching.
 
@@ -43,7 +43,7 @@ Instead of decompressing and recompressing the full stream, replace only the spe
 ### Why this works
 
 - The ZSTD frame header (magic, FHD, window descriptor) is preserved unchanged.
-- Blocks outside the patch range are byte-for-byte identical to the original ciphertext.
+- Blocks outside the patch range are byte-for-byte identical in the ZSTD stream.
 - A Raw block carries uncompressed payload — the decompressor treats it as verbatim bytes, no Huffman tree required.
 - The only bytes that change within the stream are the replaced block(s). The AES-CBC cipher propagates changes through subsequent 16-byte cipher blocks, but PS4 does not validate individual block checksums — only the decryption itself and the DCX decompression need to succeed.
 
@@ -112,6 +112,41 @@ Returns the 3-byte ZSTD block header: `Block_Size << 3 | Last_Block_Bit`.
 
 ---
 
+## Small compressed blocks
+
+A Raw block costs about 60 KB of the free space. The [online world
+settings](59-online-world.md) and the [own character
+colour](57-summon-colour.md#own-character-colour) are stored as compressed blocks
+instead. The network presets, player colours and quality of life settings still use
+Raw blocks.
+
+`repackRegulationSmall` compares the new data with the current one and rewrites
+every changed 64 KB cell as a whole. Adjacent changed cells are replaced together.
+When an earlier edit left a block across a cell border, the range grows until it
+starts and ends on one. No new block decodes to more than 64 KB.
+
+The frame header and all blocks outside the range are kept byte for byte in the
+ZSTD stream. The one exception is a later block that receives a copy of a lost
+Huffman tree. The compressed size in the DCX header is updated, and the stream is
+encrypted again with the original IV.
+
+Literals are stored without entropy coding. A new Huffman tree would replace the
+one that blocks far behind the range may still reuse.
+
+Each cell is compressed on its own, so it assumes the repeat offsets a frame starts
+with. Small blocks with a single 3-byte match, placed among uncompressed bytes, set
+those offsets before a cell. After the last cell, a short uncompressed tail restores
+the offsets the next block expects.
+
+The result is decoded and compared with the intended data before it is used. If no
+layout matches and fits, with up to four more cells added to the range, that range
+is written as Raw blocks. If those do not fit either, the change is refused and the
+save stays as it was.
+
+It is not verified that a console loads these blocks.
+
+---
+
 ## Capacity check
 
 Raw blocks expand the stream (no compression). The patched stream must fit within the original AES-CBC ciphertext allocation (`len(ud11) - regStart - 16`). This is checked before encrypting:
@@ -140,7 +175,9 @@ PC saves use `compressDCX` + MD5 recalculation. The MD5 covers `ud11[0x10:]` and
 
 ## Sources
 
-- `backend/core/regulation.go` — `PatchNetworkParams`, `patchZSTDStreamRawBlock`, `walkZSTDBlocks`, `makeRawBlockHeader`
+- `backend/core/regulation.go` — `PatchNetworkParams`, `patchZSTDStreamRawBlock`, `repackRegulationSmall`, `patchZSTDStreamSmallBlocks`, `makeRawBlockHeader`
+- `backend/core/zstd_blocks.go` — `walkZSTDBlocks`, `compressZSTDCells`, `restoreZSTDHuffmanTree`
+- `backend/core/regulation_small_test.go` — tests of the small blocks
 - `tests/regulation_test.go` — `TestPatchNetworkParams_PC_RoundTrip`, `TestPatchNetworkParams_PS4_RoundTrip`
 - `tmp/scripts/gen_rawblock_ps4.go` — reference script used to generate and verify the rawblock approach
 - ZSTD frame format: RFC 8878 / zstd spec §3.1 (Block_Header encoding)

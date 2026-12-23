@@ -31,7 +31,7 @@
 - Change attributes, level, runes, NG+ cycle and starting class, or pick one of 20 ready-made looks.
 - Reveal the map and unlock Sites of Grace, Summoning Pools, gestures and cookbooks, including Shadow of the Erdtree.
 - Kill a boss or bring one back in any of 211 fights, with the same story progress and unlocks the game would set.
-- On PS4 / PS5 saves, pick the colours of cooperators, invaders and Hunters, set the camera distance and height, and cut the wait after death and on the world map.
+- On PS4 / PS5 saves, pick the colours of cooperators, invaders and Hunters, give your own character a glow, set the camera distance and height, cut the wait after death and on the world map, and hide what other players leave in your world.
 - Convert a PS4 save to PC or a PC save to PS4.
 - Scan a save for inventory problems and repair the ones SaveForge knows how to fix.
 
@@ -158,11 +158,13 @@ Playing online with an edited save can get your account banned. SaveForge starts
 - Manual sliders with validation and in-app activation instructions
 - Dangerous networking operations are labelled and gated by the active safety profile
 
-**Advanced / Player Colours and Quality of Life (PS4 / PS5 saves)**
+**Advanced / Player Colours, Online World and Quality of Life (PS4 / PS5 saves)**
 - Separate colours for cooperators, invaders and Hunters: the game's default, green, grey, turquoise, pink or yellow
+- A glow for your own character: gold, violet, blue, turquoise, red outline, orange outline or golden ghost
+- Shorter breaks between invasions, and hidden messages, bloodstains or ghosts of other players, each with its own switch
 - Faster respawn, longer compass range, faster world map, walking through spirit ashes sooner, natural spirit ash colours and phantom fingers kept out of your quick slots, each with its own switch
 - Camera distance, height and field of view, separately on foot and on Torrent
-- Ban-risk notice and activation steps in both tabs
+- Ban-risk notice and activation steps in these tabs
 
 **Templates**
 - Global Templates library for reusable build templates

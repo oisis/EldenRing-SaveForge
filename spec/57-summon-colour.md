@@ -2,12 +2,13 @@
 
 > **Type**: Design doc
 > **Status**: ⚠️ Implemented, partly confirmed in game on PC 1.17.2
-> **Scope**: Colours of cooperators, invaders and Hunters, stored in `PhantomParam.param` inside `regulation.bin`. PS4 / PS5 saves only.
+> **Scope**: Colours of cooperators, invaders, Hunters and your own character, stored in `regulation.bin`. PS4 / PS5 saves only.
 
 ## Overview
 
-`PhantomParam.param` holds the tint of every phantom role. SaveForge changes six
-bytes in the row of each role it supports. The table sits in the same embedded
+`PhantomParam.param` holds the tint of every phantom role. For the other players,
+SaveForge changes six bytes in the row of each role it supports. Your own
+character works differently, see [below](#own-character-colour). The table sits in the same embedded
 regulation as [NetworkParam](44-network-param-tuning.md) and the
 [quality of life settings](58-quality-of-life.md), and all of them can be set in
 the same save in any order.
@@ -50,6 +51,31 @@ Each role offers its own vanilla colour and the five shared ones.
 `backend/core/phantom_colour.go` is the only place that defines the palette. The
 tab reads it from there. Any other value in a row is reported as `custom`.
 
+## Own character colour
+
+The role `own` gives your own character the look of an existing phantom. No colour
+is edited. `RoleParam` row 0 (`ROLE_PARAM_ST`, row size 128) is your own character,
+and its s32 field at 0x04 holds the ID of a `PhantomParam` row.
+
+| ID | Label | `PhantomParam` row |
+|---|---|---|
+| `none` (vanilla) | No glow (default) | -1 |
+| `gold` | Gold | 29 |
+| `violet` | Violet | 32 |
+| `blue` | Blue | 47 |
+| `turquoise` | Turquoise | 50 |
+| `red` | Red outline | 202 |
+| `orange` | Orange outline | 805 |
+| `golden-ghost` | Golden ghost | 820 |
+
+Each of these colours was seen in game on PC. Row 900 is almost invisible and is
+not offered. Any other value in the field is reported as `custom`. A missing
+`PhantomParam` row is refused.
+
+The change is stored as a [small compressed
+block](49-ps4-zstd-rawblock-patch.md#small-compressed-blocks). The tab shows it as
+Your character. It is not verified whether other players see this colour.
+
 ## Limits
 
 - PC saves are refused.
@@ -83,5 +109,6 @@ Hunters.
 ## Code
 
 - `backend/core/phantom_colour.go`: `PlayerColourPalette`, `ReadPlayerColour`, `PatchPlayerColour`; the `*SummonColour*` functions do the same for cooperators
+- `backend/core/online_world.go`: the own character palette, `readOwnColour`, `patchOwnColour`
 - `internal/application/app_summon_colour.go`: `GetPlayerColourPalette`, `GetPlayerColour`, `SetPlayerColour`
 - `frontend/src/components/PlayerColoursTab.tsx`: Advanced → Player Colours

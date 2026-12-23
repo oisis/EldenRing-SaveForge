@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### feat(regulation): online world switches and own character colour
+
+Advanced has a new Online World tab for PS4 / PS5 saves. Under Invasions, one
+switch shortens the break before the next invader of your world from up to 15
+minutes to 1 minute, or 30 seconds with one or two co-op partners. It never makes
+a break longer than the default. Under Traces of other players, you can hide messages,
+bloodstains and ghosts. Hiding messages or bloodstains also stops your own. Your
+lost runes stay visible.
+
+In Player Colours, Your character gives your own character one of seven glows.
+
+These settings take about 5 KB of free space in a PS4 1.16.1 save, or 6.4 KB with
+the glow. Older settings still take about 60 KB each. Setting an option back to
+default restores the game values but not the space.
+
+Checked on PC, offline: game data with all four switches and the blue glow loads,
+the glow shows, lost runes can be picked up, and the same data set back to default
+loads and looks normal. Not verified: a console loading the new data, real online
+play, and whether other players see your glow. No setting can rule a ban out.
+These switches edit the same data as the Network tab.
+
 ### feat(regulation): keep phantom fingers out of quick slots
 
 Quality of Life has a new switch for PS4 / PS5 saves. With it on, the Phantom Bloody
