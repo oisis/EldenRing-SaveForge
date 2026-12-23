@@ -160,7 +160,7 @@ Playing online with an edited save can get your account banned. SaveForge starts
 
 **Advanced / Player Colours and Quality of Life (PS4 / PS5 saves)**
 - Separate colours for cooperators, invaders and Hunters: the game's default, green, grey, turquoise, pink or yellow
-- Faster respawn, longer compass range, faster world map, walking through spirit ashes sooner and natural spirit ash colours, each with its own switch
+- Faster respawn, longer compass range, faster world map, walking through spirit ashes sooner, natural spirit ash colours and phantom fingers kept out of your quick slots, each with its own switch
 - Camera distance, height and field of view, separately on foot and on Torrent
 - Ban-risk notice and activation steps in both tabs
 

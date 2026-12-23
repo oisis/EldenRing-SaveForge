@@ -73,8 +73,12 @@ history, the Huffman tree, or the symbol tables. A Raw block leaves none of them
 - In regulation 1.17 the next block relies on the repeat offsets. Up to three
   tiny compressed blocks, each a single 3-byte match, are placed among the Raw
   blocks to restore them.
-- For a missing Huffman tree or symbol table, the replaced range grows by one
-  block at a time.
+- When a later block reuses the Huffman tree of a replaced one, it gets a copy of
+  that tree. Its literals type changes from 3 to 2 and its size fields grow, and all
+  other blocks stay as they are. For the `EquipParamGoods` change in
+  [Quality of Life](58-quality-of-life.md) this takes 60 KB instead of 187 KB.
+- When the tree cannot be copied, or a later block reuses symbol tables, the
+  replaced range grows by one block at a time.
 
 After every attempt the whole stream is decoded and compared with the patched
 data. If no layout matches, the change is refused and the save stays as it was.
@@ -91,12 +95,17 @@ Steps:
 2. Locate the first and last block from the plaintext ranges.
 3. Walk all blocks with `walkZSTDBlocks`; check that they cover the data exactly.
 4. Try plain Raw blocks (enough for 1.16), then Raw blocks with restored repeat offsets.
+   A lost Huffman tree is copied into the first later block that reuses it (`restoreZSTDHuffmanTree`).
 5. Decode the result and compare it with the patched data.
 6. On a mismatch, add the next block to the range and try again. The frame's last block is never replaced.
 7. Write new DCX: copy `regBlob[:76]`, update `compressedSize` at offset `[32:36]` (big-endian), append new stream.
 
 `walkZSTDBlocks(stream []byte, maxBlocks int) ([]zstdBlock, error)`  
 In `backend/core/zstd_blocks.go`. Returns each block with its position in the stream, the range of plaintext it produces and the repeat offsets it leaves. Literals are not decoded.
+
+`restoreZSTDHuffmanTree(stream []byte, blocks []zstdBlock, first, last int) []byte`
+
+In `backend/core/zstd_blocks.go`. Returns the stream after the replaced blocks, with the lost tree copied where it is needed. The result decodes correctly with zstd 1.6.0. No console has read such a file yet.
 
 `makeRawBlockHeader(dataSize int, last bool) []byte`  
 Returns the 3-byte ZSTD block header: `Block_Size << 3 | Last_Block_Bit`.

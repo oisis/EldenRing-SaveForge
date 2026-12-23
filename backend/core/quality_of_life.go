@@ -8,14 +8,14 @@ import (
 	"slices"
 )
 
-// The quality of life settings are a few f32 fields of the regulation embedded
-// in UserData11, on PS4 saves only. Only the bytes of the requested settings
-// change.
+// The quality of life settings are a few f32 and one-bit fields of the regulation
+// embedded in UserData11, on PS4 saves only. Only the requested settings change.
 
 const (
 	menuCommonParamName = "MenuCommonParam.param"
 	gameSystemParamName = "GameSystemCommonParam.param"
 	lockCamParamName    = "LockCamParam.param"
+	goodsParamName      = "EquipParamGoods.param"
 
 	switchOn     = "on"
 	switchOff    = "off"
@@ -81,25 +81,44 @@ var (
 	spiritFaintRow      = paramRow{phantomParamName, phantomParamType, phantomRowSize, 201}
 	// The Tree Sentinel row tells how far the enemy rows have moved.
 	enemyAnchorRow = paramRow{lockCamParamName, "LOCK_CAM_PARAM_ST", 128, 3250}
+	// The goods an invader gets as phantom fingers.
+	phantomFingerRows = []paramRow{
+		{goodsParamName, "EQUIP_PARAM_GOODS_ST", 176, 107},
+		{goodsParamName, "EQUIP_PARAM_GOODS_ST", 176, 113},
+		{goodsParamName, "EQUIP_PARAM_GOODS_ST", 176, 114},
+	}
 )
 
 // enemyAnchorVanilla holds the vanilla camera fields of enemyAnchorRow by offset.
 var enemyAnchorVanilla = map[int]float32{0x00: 4, 0x0C: 1.65, 0x14: 48}
 
 var (
-	qualityOfLifeRows = []paramRow{
+	qualityOfLifeRows = append([]paramRow{
 		menuRow, gameSystemRow, footCamRow, torrentCamRow, torrentLockOnCamRow, spiritPaleRow, spiritFaintRow,
 		enemyAnchorRow,
-	}
+	}, phantomFingerRows...)
 	// Each table is repacked on its own: one byte range over several tables
 	// would replace too many blocks to fit in the save.
-	qualityOfLifeTables = []string{menuCommonParamName, gameSystemParamName, lockCamParamName, phantomParamName}
+	qualityOfLifeTables = []string{
+		menuCommonParamName, gameSystemParamName, lockCamParamName, phantomParamName, goodsParamName,
+	}
 )
 
-// paramField is one f32 field of a row.
+// paramField is one field of a row: an f32, or a single bit that reads as 0 or 1.
 type paramField struct {
 	row    paramRow
 	offset int
+	bit    byte // mask of a one-bit field, zero for an f32
+}
+
+func f32Field(row paramRow, offset int) paramField {
+	return paramField{row: row, offset: offset}
+}
+
+// autoEquipField is isAutoEquip of a goods row. The other bits of its byte are
+// other item properties.
+func autoEquipField(row paramRow) paramField {
+	return paramField{row: row, offset: 0x49, bit: 1 << 0}
 }
 
 type switchField struct {
@@ -115,21 +134,31 @@ type switchSetting struct {
 
 var switchSettings = []switchSetting{
 	{"respawn", "Faster respawn", "The screen fades out 1 s after you die. Default: 3.8 s.",
-		[]switchField{{paramField{menuRow, 0x00}, 3.8, 1.0}}},
+		[]switchField{{f32Field(menuRow, 0x00), 3.8, 1.0}}},
 	{"compass", "Longer compass range", "Your map markers show from 150 m. Default: 50 m.",
-		[]switchField{{paramField{menuRow, 0x70}, 50, 150}}},
+		[]switchField{{f32Field(menuRow, 0x70), 50, 150}}},
 	{"map", "Faster world map", "The cursor moves about twice as fast and zoom takes 0.2 s. Default: 0.5 s.",
-		[]switchField{{paramField{menuRow, 0x38}, 420, 800}, {paramField{menuRow, 0xC8}, 0.5, 0.2}}},
+		[]switchField{{f32Field(menuRow, 0x38), 420, 800}, {f32Field(menuRow, 0xC8), 0.5, 0.2}}},
 	{"spirits", "Walk through spirit ashes", "A spirit in your way lets you pass after 0.1 s. Default: 0.5 s.",
-		[]switchField{{paramField{gameSystemRow, 0x220}, 0.5, 0.1}}},
+		[]switchField{{f32Field(gameSystemRow, 0x220), 0.5, 0.1}}},
 	// The fields are the alphas of the edge, front and multiply colours.
 	{"spiritColour", "Natural spirit ash colours", "Spirit ashes lose their pale glow and show their own colours.",
 		[]switchField{
-			{paramField{spiritPaleRow, 0x00}, 0.1, 0}, {paramField{spiritPaleRow, 0x04}, 0.25, 0},
-			{paramField{spiritPaleRow, 0x08}, 0.9, 1},
-			{paramField{spiritFaintRow, 0x00}, 0.1, 0}, {paramField{spiritFaintRow, 0x04}, 0.2, 0},
-			{paramField{spiritFaintRow, 0x08}, 0.25, 1},
+			{f32Field(spiritPaleRow, 0x00), 0.1, 0}, {f32Field(spiritPaleRow, 0x04), 0.25, 0},
+			{f32Field(spiritPaleRow, 0x08), 0.9, 1},
+			{f32Field(spiritFaintRow, 0x00), 0.1, 0}, {f32Field(spiritFaintRow, 0x04), 0.2, 0},
+			{f32Field(spiritFaintRow, 0x08), 0.25, 1},
 		}},
+	{"phantomFingers", "Keep phantom fingers out of quick slots", "The finger you get as an invader goes to your inventory only.",
+		phantomFingerSwitchFields()},
+}
+
+func phantomFingerSwitchFields() []switchField {
+	fields := make([]switchField, len(phantomFingerRows))
+	for i, row := range phantomFingerRows {
+		fields[i] = switchField{autoEquipField(row), 1, 0}
+	}
+	return fields
 }
 
 // sliderSetting writes its value to the same offset of every row and shows the
@@ -144,7 +173,7 @@ type sliderSetting struct {
 func (s sliderSetting) fields() []paramField {
 	fields := make([]paramField, len(s.rows))
 	for i, row := range s.rows {
-		fields[i] = paramField{row, s.offset}
+		fields[i] = f32Field(row, s.offset)
 	}
 	return fields
 }
@@ -359,7 +388,7 @@ func (r *qualityOfLifeRegulation) checkFinite() error {
 	}
 	for _, row := range r.enemyRows {
 		for _, offset := range slices.Sorted(maps.Keys(enemyAnchorVanilla)) {
-			fields = append(fields, paramField{row, offset})
+			fields = append(fields, f32Field(row, offset))
 		}
 	}
 
@@ -373,7 +402,28 @@ func (r *qualityOfLifeRegulation) checkFinite() error {
 }
 
 func (r *qualityOfLifeRegulation) value(f paramField) float32 {
-	return math.Float32frombits(binary.LittleEndian.Uint32(r.bnd4[r.rowOff[f.row]+f.offset:]))
+	off := r.rowOff[f.row] + f.offset
+	if f.bit == 0 {
+		return math.Float32frombits(binary.LittleEndian.Uint32(r.bnd4[off:]))
+	}
+	if r.bnd4[off]&f.bit != 0 {
+		return 1
+	}
+	return 0
+}
+
+// put stores a field value and returns the first and last offset of the field.
+func (r *qualityOfLifeRegulation) put(f paramField, value float32) (first, last int) {
+	off := r.rowOff[f.row] + f.offset
+	if f.bit == 0 {
+		binary.LittleEndian.PutUint32(r.bnd4[off:], math.Float32bits(value))
+		return off, off + 3
+	}
+	r.bnd4[off] &^= f.bit
+	if value != 0 {
+		r.bnd4[off] |= f.bit
+	}
+	return off, off
 }
 
 func (r *qualityOfLifeRegulation) switchState(s switchSetting) string {
@@ -407,7 +457,7 @@ func (r *qualityOfLifeRegulation) enemyWrites(sliders map[string]float32) ([]fie
 		if !requested || s.rows[0] != footCamRow {
 			continue
 		}
-		anchor := r.value(paramField{enemyAnchorRow, s.offset})
+		anchor := r.value(f32Field(enemyAnchorRow, s.offset))
 		moved := roundCamera(float64(anchor) - float64(enemyAnchorVanilla[s.offset]))
 		// One rounded step for all rows, so that the default restores them exactly
 		// and the same value moves nothing the second time.
@@ -416,7 +466,7 @@ func (r *qualityOfLifeRegulation) enemyWrites(sliders map[string]float32) ([]fie
 			continue
 		}
 		for _, row := range r.enemyRows {
-			f := paramField{row, s.offset}
+			f := f32Field(row, s.offset)
 			next := float32(roundCamera(float64(r.value(f)) + move))
 			if !(next > 0 && next <= math.MaxFloat32) {
 				return nil, fmt.Errorf("unsupported regulation: %s would set %s row %d to %g", s.id, row.file, row.id, next)
@@ -440,9 +490,8 @@ func (r *qualityOfLifeRegulation) apply(table string, writes []fieldWrite) (firs
 		if w.row.file != table || r.value(w.paramField) == w.value {
 			continue
 		}
-		off := r.rowOff[w.row] + w.offset
-		binary.LittleEndian.PutUint32(r.bnd4[off:], math.Float32bits(w.value))
-		first, last, changed = min(first, off), max(last, off+3), true
+		from, to := r.put(w.paramField, w.value)
+		first, last, changed = min(first, from), max(last, to), true
 	}
 	return first, last, changed
 }

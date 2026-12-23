@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### feat(regulation): keep phantom fingers out of quick slots
+
+Quality of Life has a new switch for PS4 / PS5 saves. With it on, the Phantom Bloody
+Finger, Phantom Festering Bloody Finger and Phantom Recusant Finger go to your
+inventory when you invade, and your quick slots stay as you set them. Checked in game
+on PC, offline, but not in a real invasion or on a console.
+
+The switch does not fit in the save together with a network preset, all player
+colours and every other Quality of Life setting. Leave one of these groups unchanged:
+the network preset, faster respawn with compass and world map, walking through spirit
+ashes, the camera, or all player and spirit ash colours. Do so from the start, because
+setting an option back frees no space.
+
 ## [1.10.0] - 2026-12-23
 
 Video, every setting before and after: https://youtu.be/a4G_GS99V2Y
