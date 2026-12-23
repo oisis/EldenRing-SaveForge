@@ -12,8 +12,10 @@ inventory when you invade, and your quick slots stay as you set them. Checked in
 on PC, offline, but not in a real invasion or on a console.
 
 The switch does not fit in the save together with a network preset, all player
-colours and every other Quality of Life setting. Leave one of them unchanged from the
-start, because setting an option back frees no space.
+colours and every other Quality of Life setting. Leave one of these groups unchanged:
+the network preset, faster respawn with compass and world map, walking through spirit
+ashes, the camera, or all player and spirit ash colours. Do so from the start, because
+setting an option back frees no space.
 
 ## [1.10.0] - 2026-12-23
 

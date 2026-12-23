@@ -8,8 +8,7 @@
 
 These settings change how long the player waits, what the compass and spirit
 ashes look like, whether phantom fingers take a quick slot, and where the camera
-sits. They do not touch damage, stats or
-drops. The only enemy data they change is the camera used against an enemy. The
+sits. They do not touch damage, stats or drops. The only enemy data they change is the camera used against an enemy. The
 values live in the same embedded regulation as
 [NetworkParam](44-network-param-tuning.md) and the [player
 colours](57-summon-colour.md).
@@ -51,7 +50,7 @@ colours. It edits `PhantomParam` rows 200 and 201. The
 
 An invader gets a phantom finger, and the game puts it into the first free quick
 slot. `phantomFingers` clears the bit that tells the game to do so. The finger then
-goes to the inventory only, and the player can still use it from there.
+goes to the inventory only. Using it from there has not been checked yet.
 
 | Table | Rows | Field | Vanilla | On |
 |---|---|---|---|---|
@@ -140,8 +139,8 @@ This was calculated on one 1.17 save.
 
 Restoring a default writes the original value back, but the block stays
 uncompressed, so it frees no space. To make room for `phantomFingers`, start from a
-save in which one of the groups above was never changed. When a change does not fit, it is refused with
-a message that says so.
+save in which one of the groups above was never changed. When a change does not fit,
+it is refused with a message that says so.
 
 ## Limits
 
