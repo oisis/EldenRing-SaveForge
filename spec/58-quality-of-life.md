@@ -2,12 +2,13 @@
 
 > **Type**: Design doc
 > **Status**: ⚠️ Implemented, partly confirmed in game on PC 1.17.2
-> **Scope**: Shorter waiting times, compass range, spirit ash colours and camera, stored in `regulation.bin`. PS4 / PS5 saves only.
+> **Scope**: Shorter waiting times, compass range, spirit ash colours, phantom fingers and camera, stored in `regulation.bin`. PS4 / PS5 saves only.
 
 ## Overview
 
 These settings change how long the player waits, what the compass and spirit
-ashes look like, and where the camera sits. They do not touch damage, stats or
+ashes look like, whether phantom fingers take a quick slot, and where the camera
+sits. They do not touch damage, stats or
 drops. The only enemy data they change is the camera used against an enemy. The
 values live in the same embedded regulation as
 [NetworkParam](44-network-param-tuning.md) and the [player
@@ -15,7 +16,8 @@ colours](57-summon-colour.md).
 
 ## Switches
 
-All fields are f32. They are in row 0 of their table, except `spiritColour`.
+All fields are f32 in row 0 of their table, except those of `spiritColour` and
+`phantomFingers`, which have their own sections below.
 
 | ID | Table | Offset | Vanilla | On |
 |---|---|---|---|---|
@@ -44,6 +46,26 @@ colours. It edits `PhantomParam` rows 200 and 201. The
 | `edgeColorA` | 0x00 | 0.1 | 0.1 | 0 |
 | `frontColorA` | 0x04 | 0.25 | 0.2 | 0 |
 | `diffMulColorA` | 0x08 | 0.9 | 0.25 | 1 |
+
+### Phantom fingers
+
+An invader gets a phantom finger, and the game puts it into the first free quick
+slot. `phantomFingers` clears the bit that tells the game to do so. The finger then
+goes to the inventory only, and the player can still use it from there.
+
+| Table | Rows | Field | Vanilla | On |
+|---|---|---|---|---|
+| `EquipParamGoods` (`EQUIP_PARAM_GOODS_ST`, row size 176) | 107, 113, 114 | `isAutoEquip`, 0x49 bit 0 | 1 | 0 |
+
+The rows are Phantom Bloody Finger, Phantom Festering Bloody Finger and Phantom
+Recusant Finger. The other seven bits of the byte are other item properties and are
+kept. Flasks and the Phantom Great Rune (row 135) have the same bit and are not
+changed.
+
+The game takes the finger away after the invasion and clears its slot. A slot set by
+hand therefore lasts for one invasion.
+
+### Switch states
 
 A switch is `on` or `off` when all its fields hold the values above, and `custom`
 otherwise. A custom value stays in the save until the player changes that switch.
@@ -100,12 +122,25 @@ enemy rows too. The Torrent sliders do not.
 The regulation has a fixed size in the save. Each edited table replaces its 64
 KB ZSTD block with an uncompressed one, which takes about 57 KB of the 323 KB
 free in a regulation 1.17 save. `spiritColour` costs one more such block for
-`PhantomParam`, unless the player colours already changed it. The Aggressive
-Reds network preset, all three player colours and every setting on this page fit
-together with about 34 KB left. This was calculated on one 1.17 save.
+`PhantomParam`, unless the player colours already changed it. `phantomFingers`
+costs about 60 KB for `EquipParamGoods`.
+
+Not everything fits at once. The Aggressive Reds network preset, all three player
+colours and every setting on this page except `phantomFingers` leave about 34 KB,
+which is too little for it. It fits, in any order, when one of these is left at its
+default from the start:
+
+- the network preset
+- `respawn`, `compass` and `map` together
+- `spirits`
+- the camera
+- `spiritColour` and the player colours together
+
+This was calculated on one 1.17 save.
 
 Restoring a default writes the original value back, but the block stays
-uncompressed, so it frees no space. When a change does not fit, it is refused with
+uncompressed, so it frees no space. To make room for `phantomFingers`, start from a
+save in which one of the groups above was never changed. When a change does not fit, it is refused with
 a message that says so.
 
 ## Limits
@@ -131,6 +166,11 @@ respawn (the screen went dark 2.8 s sooner) and walking through spirit ashes. Wi
 the default value the character stood against a wolf for 0.4 to 0.5 s; with 0.1 s it
 went through almost at once.
 
+`phantomFingers` was checked offline by calling the game's own function that gives an
+invader the finger, once for each of the three. With the default value each finger
+went to the first free quick slot. With the switch on it was in the inventory only,
+and the quick slots did not change.
+
 Enemy cameras were checked near the Tree Sentinel only. With foot distance 8 the
 camera on Torrent was normal again, and the camera on foot was farther in the boss
 fight. A file made with `PatchQualityOfLife` that changed distance, height and
@@ -140,6 +180,7 @@ on.
 ## Not verified
 
 - Cameras of other enemies and bosses.
+- `phantomFingers` in a real invasion, and using the finger from the inventory.
 - Nothing was checked on a console.
 - Ban risk. The settings edit the same file as the network parameters and could
   be detected.
