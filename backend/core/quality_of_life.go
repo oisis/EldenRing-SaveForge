@@ -163,7 +163,8 @@ var sliderSettings = []sliderSetting{
 	fovSlider("torrentFov", "On Torrent", torrentCamRows, 54.5),
 }
 
-// The camera limits stay inside the values the game uses in its own rows.
+// The distance and field of view limits stay inside the values the game uses in
+// its own rows.
 func distanceSlider(id, group string, rows []paramRow, byDefault float32) sliderSetting {
 	return sliderSetting{id, group, "Distance", " m", rows, 0x00, 2.5, 8, 0.1, byDefault}
 }
@@ -212,7 +213,11 @@ func PatchQualityOfLife(ud11 []byte, change QualityOfLifeChange) ([]byte, error)
 		return nil, err
 	}
 
-	writes = append(writes, reg.enemyWrites(change.Sliders)...)
+	enemies, err := reg.enemyWrites(change.Sliders)
+	if err != nil {
+		return nil, err
+	}
+	writes = append(writes, enemies...)
 
 	result := slices.Clone(ud11)
 	for _, table := range qualityOfLifeTables {
@@ -321,20 +326,21 @@ func (r *qualityOfLifeRegulation) locate(row paramRow) error {
 	return nil
 }
 
+// locateEnemyRows needs the anchor row located first.
 func (r *qualityOfLifeRegulation) locateEnemyRows() error {
 	cam := enemyAnchorRow
 	table, err := parseParamTable(r.bnd4, cam.file, cam.paramType, cam.rowSize)
 	if err != nil {
 		return fmt.Errorf("find enemy cameras: %w", err)
 	}
-	for _, id := range table.order {
+	// The rows are stored back to back, so the anchor gives every other offset.
+	firstRowOff := r.rowOff[cam] - slices.Index(table.order, cam.id)*cam.rowSize
+	for i, id := range table.order {
 		if id < firstEnemyCamID || id > lastEnemyCamID || id == rideCamID {
 			continue
 		}
 		row := paramRow{cam.file, cam.paramType, cam.rowSize, id}
-		if err := r.locate(row); err != nil {
-			return err
-		}
+		r.rowOff[row] = firstRowOff + i*cam.rowSize
 		r.enemyRows = append(r.enemyRows, row)
 	}
 	return nil
@@ -391,7 +397,10 @@ func (r *qualityOfLifeRegulation) switchState(s switchSetting) string {
 // While riding, the game adds the Torrent row minus row 0 to the camera of the
 // current enemy, so a farther foot camera alone would pull that camera into the
 // player.
-func (r *qualityOfLifeRegulation) enemyWrites(sliders map[string]float32) []fieldWrite {
+//
+// It refuses a result that is not above zero: vanilla rows never get there, so
+// the rows were edited separately and the anchor does not speak for them.
+func (r *qualityOfLifeRegulation) enemyWrites(sliders map[string]float32) ([]fieldWrite, error) {
 	var writes []fieldWrite
 	for _, s := range sliderSettings {
 		value, requested := sliders[s.id]
@@ -399,18 +408,23 @@ func (r *qualityOfLifeRegulation) enemyWrites(sliders map[string]float32) []fiel
 			continue
 		}
 		anchor := r.value(paramField{enemyAnchorRow, s.offset})
-		moved := float64(anchor) - float64(enemyAnchorVanilla[s.offset])
-		// One rounded step for all rows, so that the default restores them exactly.
-		move := roundCamera(float64(value) - float64(s.byDefault) - moved)
+		moved := roundCamera(float64(anchor) - float64(enemyAnchorVanilla[s.offset]))
+		// One rounded step for all rows, so that the default restores them exactly
+		// and the same value moves nothing the second time.
+		move := roundCamera(roundCamera(float64(value)-float64(s.byDefault)) - moved)
 		if move == 0 {
 			continue
 		}
 		for _, row := range r.enemyRows {
 			f := paramField{row, s.offset}
-			writes = append(writes, fieldWrite{f, float32(roundCamera(float64(r.value(f)) + move))})
+			next := float32(roundCamera(float64(r.value(f)) + move))
+			if !(next > 0 && next <= math.MaxFloat32) {
+				return nil, fmt.Errorf("unsupported regulation: %s would set %s row %d to %g", s.id, row.file, row.id, next)
+			}
+			writes = append(writes, fieldWrite{f, next})
 		}
 	}
-	return writes
+	return writes, nil
 }
 
 // roundCamera rounds to the 0.01 grid of the vanilla camera values.

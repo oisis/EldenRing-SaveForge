@@ -429,6 +429,53 @@ func TestPatchQualityOfLifeRepairsUnshiftedEnemyCameras(t *testing.T) {
 	assertRegulation(t, reset, bnd4)
 }
 
+func TestPatchQualityOfLifeSameValueMovesEnemyCamerasOnce(t *testing.T) {
+	vanilla := summonUserData11(t, goodQoL.bnd4())
+	for _, change := range []map[string]float32{
+		{"footDistance": 2.675}, {"footDistance": 6.005}, {"footHeight": 1.455}, {"footFov": 55.555},
+	} {
+		once := patchQoL(t, vanilla, QualityOfLifeChange{Sliders: change})
+		twice := patchQoL(t, once, QualityOfLifeChange{Sliders: change})
+		if !bytes.Equal(once, twice) {
+			t.Errorf("%v changed the save again", change)
+		}
+	}
+}
+
+func TestPatchQualityOfLifeRefusesForeignEnemyCameras(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rows   map[int32]float32
+		change float32
+		ok     bool
+	}{
+		"anchor moved alone":         {map[int32]float32{3250: 10}, 2.5, false},
+		"overflow":                   {map[int32]float32{3250: -math.MaxFloat32, 2000: math.MaxFloat32}, 8, false},
+		"result of zero":             {map[int32]float32{2000: 1.3}, 2.5, false},
+		"smallest result above zero": {map[int32]float32{2000: 1.31}, 2.5, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ud11 := summonUserData11(t, withCam(goodQoL.bnd4(), 0, tc.rows))
+			original := bytes.Clone(ud11)
+			patched, err := PatchQualityOfLife(ud11, QualityOfLifeChange{Sliders: map[string]float32{"footDistance": tc.change}})
+			if tc.ok {
+				if err != nil {
+					t.Fatal(err)
+				}
+				readQoL(t, patched)
+				return
+			}
+			if patched != nil || err == nil || !strings.Contains(err.Error(), "footDistance would set") {
+				t.Errorf("patched %d bytes, err = %v", len(patched), err)
+			}
+			if !bytes.Equal(ud11, original) {
+				t.Error("input was changed")
+			}
+			// Settings that leave the enemy cameras alone still work.
+			patchQoL(t, ud11, QualityOfLifeChange{Switches: map[string]bool{"respawn": true}})
+		})
+	}
+}
+
 func TestPatchQualityOfLifeSliders(t *testing.T) {
 	bnd4 := goodQoL.bnd4()
 	vanilla := summonUserData11(t, bnd4)

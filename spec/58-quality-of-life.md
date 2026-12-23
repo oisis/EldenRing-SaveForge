@@ -92,7 +92,8 @@ enemy rows too. The Torrent sliders do not.
 - Values are rounded to 0.01, the grid of the vanilla values. Going back to the
   default therefore restores the original bytes.
 - A save without row 3250, or with a value that is not a number in any enemy
-  camera, is refused.
+  camera, is refused. So is a foot slider that would bring an enemy value to zero
+  or below, which happens only when another tool edited these rows.
 
 ## Space in the save
 
