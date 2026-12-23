@@ -202,6 +202,10 @@ func locatePlayRegions(reg *paramRows) ([]paramRow, error) {
 		reg.rowOff[row] = firstRowOff + i*anchor.rowSize
 		regions = append(regions, row)
 	}
+	// Without a region, every hide switch would read as on.
+	if len(regions) == 0 {
+		return nil, fmt.Errorf("unsupported regulation: %s has no region to change", anchor.file)
+	}
 	return regions, nil
 }
 

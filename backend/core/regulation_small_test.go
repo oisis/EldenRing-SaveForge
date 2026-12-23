@@ -359,6 +359,36 @@ func TestRepackRegulationSmallIsSmall(t *testing.T) {
 	}
 }
 
+// A nearly full save still takes a change when the next cell is an old raw block:
+// storing that one compressed as well frees the room the change needs.
+func TestRepackRegulationSmallReclaimsRawNeighbour(t *testing.T) {
+	data := smallData(smallCells)
+	// Every cell is raw, except cell 2 after this edit.
+	edited := flipped(data, 2*smallCell+50)
+	header, stream, _ := smallFrame(t, mustRepack(t, syntheticPS4UserData11(t, rawBlockDCX(t, data, smallCell)), edited, false))
+	const room = smallCell / 3
+	dcx := slices.Concat(header, stream)
+	encrypted, err := encryptRegulation(dcx, make([]byte, 16), (len(dcx)+room)&^15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ud11 := append(make([]byte, ud11UnkSize), encrypted...)
+
+	want := bytes.Clone(edited)
+	rng := rand.New(rand.NewPCG(6, 6))
+	// The edges keep the matches that restore the repeat offsets.
+	for i := 2*smallCell + 2048; i < 3*smallCell-2048; i++ {
+		want[i] = byte(rng.IntN(256))
+	}
+	if _, err := repack(t, ud11, want, true); !errors.Is(err, errRegulationNoRoom) {
+		t.Fatalf("fixture: the changed cell alone must not fit, got %v", err)
+	}
+	out := mustRepack(t, ud11, want, false)
+	if got := changedBlocks(t, ud11, out); !slices.Contains(got, 3*smallCell) {
+		t.Errorf("the raw neighbour was kept, rewritten blocks start at %#x", got)
+	}
+}
+
 func TestRepackRegulationSmallNoChange(t *testing.T) {
 	data := smallData(smallCells)
 	ud11 := syntheticPS4UserData11(t, linkedDCX(t, data))

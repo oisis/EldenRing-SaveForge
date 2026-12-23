@@ -1041,7 +1041,7 @@ func patchZSTDStreamSmallBlocks(regBlob, current, bnd4 []byte, start, end int) (
 		}
 		newDCX := append(slices.Clone(regBlob[:76]), newStream...)
 		if len(newDCX) > len(regBlob) {
-			break
+			continue // the next cell may be an old raw block that shrinks
 		}
 		binary.BigEndian.PutUint32(newDCX[32:36], uint32(len(newStream)))
 		if decoded, err := decompressDCX(newDCX, dcxFormatZSTD); err == nil && bytes.Equal(decoded, want) {

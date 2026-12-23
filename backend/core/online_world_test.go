@@ -433,6 +433,7 @@ func TestOnlineWorldRefusals(t *testing.T) {
 		{"missing row 101", "world", "no row 101", func(s *synthOnline) { s.coolIDs = without(s.coolIDs, 101) }},
 		{"missing row 110", "world", "no row 110", func(s *synthOnline) { s.coolIDs = without(s.coolIDs, 110) }},
 		{"missing region 0", "world", "no row 0", func(s *synthOnline) { s.regionIDs = without(s.regionIDs, 0) }},
+		{"only silent regions", "world", "no region to change", func(s *synthOnline) { s.regionIDs = slices.Clone(synthSilent) }},
 		{"missing role 0", "own", "no row 0", func(s *synthOnline) { s.roleIDs = without(s.roleIDs, 0) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
