@@ -2,11 +2,18 @@ package tests
 
 import (
 	"bytes"
+	"compress/zlib"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/md5"
+	"encoding/binary"
+	"io"
 	"math"
 	"os"
+	"strings"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/oisis/EldenRing-SaveForge/backend/core"
 )
 
@@ -514,7 +521,195 @@ func TestNetworkParamInvariants(t *testing.T) {
 	}
 }
 
+func TestPatchSummonColour_PS4_RealSave(t *testing.T) {
+	save := loadPS4Save(t)
+	if len(save.UserData11) == 0 {
+		t.Skip("PS4 save has no UserData11")
+	}
+	ud11 := save.UserData11
+	original := bytes.Clone(ud11)
+	format, vanilla := unpackPS4Regulation(t, ud11)
+	stored, err := core.ReadSummonColour(ud11)
+	if err != nil {
+		t.Fatalf("ReadSummonColour: %v", err)
+	}
+	t.Logf("regulation compression %s, stored colour %s", format, stored)
+	if stored != "orange" {
+		t.Skipf("needs a save with the vanilla colour, this one holds %q", stored)
+	}
+
+	patch := func(t *testing.T, in []byte, id string) []byte {
+		t.Helper()
+		before := bytes.Clone(in)
+		out, err := core.PatchSummonColour(in, id)
+		if err != nil {
+			t.Fatalf("PatchSummonColour(%q): %v", id, err)
+		}
+		if !bytes.Equal(in, before) || len(out) != len(in) {
+			t.Fatalf("%q: input modified or length changed", id)
+		}
+		if got, err := core.ReadSummonColour(out); err != nil || got != id {
+			t.Fatalf("ReadSummonColour = %q, %v, want %q", got, err, id)
+		}
+		return out
+	}
+
+	if !bytes.Equal(patch(t, ud11, "orange"), original) {
+		t.Fatal("patching the stored colour changed the bytes")
+	}
+
+	if format == "DFLT" {
+		for _, c := range core.SummonColourPalette()[1:] {
+			out, err := core.PatchSummonColour(ud11, c.ID)
+			if out != nil || err == nil || !strings.Contains(err.Error(), "(DFLT) is not supported") {
+				t.Errorf("patch %q = %d bytes, %v", c.ID, len(out), err)
+			}
+		}
+		if !bytes.Equal(ud11, original) {
+			t.Error("input was modified")
+		}
+		return
+	}
+
+	current := ud11
+	for _, c := range core.SummonColourPalette()[1:] {
+		current = patch(t, current, c.ID)
+		_, got := unpackPS4Regulation(t, current)
+		if len(got) != len(vanilla) {
+			t.Fatalf("%s: regulation length %d, want %d", c.ID, len(got), len(vanilla))
+		}
+		first, last := -1, -1
+		for i := range got {
+			if got[i] != vanilla[i] {
+				if first < 0 {
+					first = i
+				}
+				last = i
+			}
+		}
+		if first < 0 || last-first >= 6 {
+			t.Fatalf("%s: changed range %#x-%#x, want within 6 bytes", c.ID, first, last)
+		}
+	}
+	if _, got := unpackPS4Regulation(t, patch(t, current, "orange")); !bytes.Equal(got, vanilla) {
+		t.Fatal("orange did not restore the original regulation")
+	}
+
+	preset := core.NetworkParamAggressiveReds()
+	patchPreset := func(t *testing.T, in []byte) []byte {
+		t.Helper()
+		out, err := core.PatchNetworkParams(in, preset)
+		if err != nil {
+			t.Fatalf("PatchNetworkParams: %v", err)
+		}
+		return out
+	}
+	colourFirst := patchPreset(t, patch(t, ud11, "green"))
+	presetFirst := patch(t, patchPreset(t, ud11), "green")
+	for name, out := range map[string][]byte{"colour first": colourFirst, "preset first": presetFirst} {
+		if got, err := core.ReadSummonColour(out); err != nil || got != "green" {
+			t.Errorf("%s: colour = %q, %v", name, got, err)
+		}
+		if got, err := core.ReadNetworkParams(out); err != nil || *got != preset {
+			t.Errorf("%s: preset = %+v, %v", name, got, err)
+		}
+	}
+	_, a := unpackPS4Regulation(t, colourFirst)
+	_, b := unpackPS4Regulation(t, presetFirst)
+	if !bytes.Equal(a, b) {
+		t.Error("the two orders give different regulations")
+	}
+	if !bytes.Equal(ud11, original) {
+		t.Error("input was modified")
+	}
+}
+
+func TestPatchNetworkParams_PS4_DFLT_RealSave(t *testing.T) {
+	save := loadPS4Save(t)
+	if len(save.UserData11) == 0 {
+		t.Skip("PS4 save has no UserData11")
+	}
+	original := decryptPS4Regulation(t, save.UserData11)
+	if format := string(original[40:44]); format != "DFLT" {
+		t.Skipf("needs a DFLT regulation, this one is %s", format)
+	}
+
+	want := core.NetworkParamAggressiveReds()
+	patched, err := core.PatchNetworkParams(save.UserData11, want)
+	if err != nil {
+		t.Fatalf("PatchNetworkParams: %v", err)
+	}
+	if got, err := core.ReadNetworkParams(patched); err != nil || *got != want {
+		t.Fatalf("read back = %+v, %v", got, err)
+	}
+
+	dcx := decryptPS4Regulation(t, patched)
+	for _, r := range [][2]int{{0, 28}, {36, 76}} {
+		if !bytes.Equal(dcx[r[0]:r[1]], original[r[0]:r[1]]) {
+			t.Errorf("header %d-%d = % x, want % x", r[0], r[1]-1, dcx[r[0]:r[1]], original[r[0]:r[1]])
+		}
+	}
+	size := int(binary.BigEndian.Uint32(dcx[32:36]))
+	stream := bytes.NewReader(dcx[76 : 76+size])
+	reader, err := zlib.NewReader(stream)
+	if err != nil {
+		t.Fatalf("zlib header: %v", err)
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("strict zlib read: %v", err)
+	}
+	if stream.Len() != 0 || len(data) != int(binary.BigEndian.Uint32(dcx[28:32])) {
+		t.Fatalf("%d bytes left, %d decoded", stream.Len(), len(data))
+	}
+}
+
 // --- helpers ---
+
+// decryptPS4Regulation decrypts the DCX of a PS4 regulation independently of the
+// code under test.
+func decryptPS4Regulation(t *testing.T, ud11 []byte) []byte {
+	t.Helper()
+	block, err := aes.NewCipher([]byte{
+		0x99, 0xBF, 0xFC, 0x36, 0x6A, 0x6B, 0xC8, 0xC6,
+		0xF5, 0x82, 0x7D, 0x09, 0x36, 0x02, 0xD6, 0x76,
+		0xC4, 0x28, 0x92, 0xA0, 0x1C, 0x20, 0x7F, 0xB0,
+		0x24, 0xD3, 0xAF, 0x4E, 0x49, 0x3F, 0xEF, 0x99,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 16-byte header, 16-byte IV, ciphertext.
+	plain := make([]byte, len(ud11)-0x20)
+	cipher.NewCBCDecrypter(block, ud11[0x10:0x20]).CryptBlocks(plain, ud11[0x20:])
+	return plain
+}
+
+// unpackPS4Regulation reads the compression of a PS4 regulation independently of
+// the code under test, and decompresses ZSTD data (nil for DFLT).
+func unpackPS4Regulation(t *testing.T, ud11 []byte) (string, []byte) {
+	t.Helper()
+	plain := decryptPS4Regulation(t, ud11)
+	format := string(plain[40:44])
+	switch format {
+	case "DFLT":
+		return format, nil
+	case "ZSTD":
+	default:
+		t.Fatalf("unknown regulation compression %q", format)
+	}
+	decoder, err := zstd.NewReader(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer decoder.Close()
+	size := int(binary.BigEndian.Uint32(plain[32:36]))
+	data, err := decoder.DecodeAll(plain[76:76+size], nil)
+	if err != nil {
+		t.Fatalf("decompress regulation: %v", err)
+	}
+	return format, data
+}
 
 func loadPCSave(t *testing.T) *core.SaveFile {
 	t.Helper()

@@ -28,6 +28,32 @@ night bosses. There is a search field for names and regions. Kill All and Respaw
 All are one undo step. The app asks before Maliketh's death, because it turns
 Leyndell into the Ashen Capital for good.
 
+### feat(regulation): choose the colours of other players
+
+Advanced has a new Player Colours tab for PS4 / PS5 saves. Cooperators, invaders
+and Hunters each get their own colour: the game's default, green, grey, turquoise,
+pink or yellow. The colours have not been checked in game yet.
+
+### feat(regulation): wait less and move the camera
+
+The new Quality of Life tab in Advanced, also for PS4 / PS5 saves, can shorten
+the screen after death, show your map markers on the compass from 150 m, speed
+up the world map, let you walk through spirit ashes sooner and show spirit ashes
+in their own colours. Sliders set the camera distance, height and field of view,
+separately on foot and on Torrent. The sliders on foot also move the camera in
+boss fights. Every option can go back to the game's default. Only some of the
+values have been checked in game, on PC, and none on a console.
+
+### fix(regulation): explain a save without free space
+
+When a network preset, a colour or a setting no longer fits in the save, the
+message now says why and that switching other options back frees no space.
+
+### fix(regulation): write older PS4 regulations the way the game does
+
+Editing network parameters in a PS4 save with an older regulation wrote a cut-off
+compressed stream and a wrong header. Both now match what the game writes.
+
 ## [1.9.0] - 2026-12-22
 
 ### feat(templates): share a whole character or any part of it

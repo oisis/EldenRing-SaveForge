@@ -326,8 +326,20 @@ export function GetPhysickEligibleItems() {
   return window['go']['main']['App']['GetPhysickEligibleItems']();
 }
 
+export function GetPlayerColour(arg1) {
+  return window['go']['main']['App']['GetPlayerColour'](arg1);
+}
+
+export function GetPlayerColourPalette(arg1) {
+  return window['go']['main']['App']['GetPlayerColourPalette'](arg1);
+}
+
 export function GetPouchEligibleItems() {
   return window['go']['main']['App']['GetPouchEligibleItems']();
+}
+
+export function GetQualityOfLife() {
+  return window['go']['main']['App']['GetQualityOfLife']();
 }
 
 export function GetQuestNPCs() {
@@ -376,6 +388,14 @@ export function GetSteamIDString() {
 
 export function GetStorageOrder(arg1, arg2) {
   return window['go']['main']['App']['GetStorageOrder'](arg1, arg2);
+}
+
+export function GetSummonColour() {
+  return window['go']['main']['App']['GetSummonColour']();
+}
+
+export function GetSummonColourPalette() {
+  return window['go']['main']['App']['GetSummonColourPalette']();
 }
 
 export function GetSummoningPools(arg1) {
@@ -674,6 +694,14 @@ export function SetOwnedWeaponLevels(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetOwnedWeaponLevels'](arg1, arg2, arg3);
 }
 
+export function SetPlayerColour(arg1, arg2) {
+  return window['go']['main']['App']['SetPlayerColour'](arg1, arg2);
+}
+
+export function SetQualityOfLife(arg1) {
+  return window['go']['main']['App']['SetQualityOfLife'](arg1);
+}
+
 export function SetQuestStep(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetQuestStep'](arg1, arg2, arg3);
 }
@@ -692,6 +720,10 @@ export function SetSpectralSteedAttire(arg1, arg2) {
 
 export function SetSteamIDFromString(arg1) {
   return window['go']['main']['App']['SetSteamIDFromString'](arg1);
+}
+
+export function SetSummonColour(arg1) {
+  return window['go']['main']['App']['SetSummonColour'](arg1);
 }
 
 export function SetSummoningPoolActivated(arg1, arg2, arg3) {

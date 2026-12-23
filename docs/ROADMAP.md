@@ -83,6 +83,15 @@
 - PC saves with wrong checksums load with a warning, truncated ones are refused → spec/01
 - Templates can hold a whole character, the inventory, the storage or the equipped build → spec/56
 
+### Player Colours — tint of cooperators, invaders and Hunters (PS4 / PS5)
+- **Advanced → Player Colours**: six colours per role, written to `PhantomParam` rows 61, 60 and 70 with `core.PatchPlayerColour`; only six bytes per role change, and network presets are kept → spec/57
+- ⚠️ Colours still need a check in game
+
+### Quality of Life — shorter waiting and camera (PS4 / PS5)
+- **Advanced → Quality of Life**: faster respawn, longer compass range for map markers, faster world map, walking through spirit ashes, natural spirit ash colours, and camera distance, height and field of view on foot and on Torrent, written with `core.PatchQualityOfLife` → spec/58
+- ⚠️ Partly checked in game on PC, not on a console; the open items are listed in spec/58
+- Not started: fast travel out of dungeons. It does not fit in the save next to the other changes yet
+
 ### Sort Order — per-tile Weapon Edit Modal
 - **Weapon edit icon on weapon tiles** — red top-left icon in Sort Order → Weapons grid for Inventory and Storage; opens a per-weapon modal without leaving the tab
 - **Upgrade level edit** — new `App.ApplyWeaponUpgradeLevel` endpoint over `core.PatchWeaponItemID`; validates base weapon, infusion offset, and `MaxUpgrade`

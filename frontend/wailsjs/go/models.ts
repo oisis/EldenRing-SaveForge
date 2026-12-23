@@ -1678,6 +1678,100 @@ export namespace core {
 	        this.visitorDownloadSpan = source["visitorDownloadSpan"];
 	    }
 	}
+	export class QualityOfLifeSlider {
+	    id: string;
+	    group: string;
+	    label: string;
+	    unit: string;
+	    min: number;
+	    max: number;
+	    step: number;
+	    default: number;
+	    value: number;
+
+	    static createFrom(source: any = {}) {
+	        return new QualityOfLifeSlider(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.group = source["group"];
+	        this.label = source["label"];
+	        this.unit = source["unit"];
+	        this.min = source["min"];
+	        this.max = source["max"];
+	        this.step = source["step"];
+	        this.default = source["default"];
+	        this.value = source["value"];
+	    }
+	}
+	export class QualityOfLifeSwitch {
+	    id: string;
+	    label: string;
+	    description: string;
+	    state: string;
+
+	    static createFrom(source: any = {}) {
+	        return new QualityOfLifeSwitch(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.description = source["description"];
+	        this.state = source["state"];
+	    }
+	}
+	export class QualityOfLife {
+	    switches: QualityOfLifeSwitch[];
+	    sliders: QualityOfLifeSlider[];
+
+	    static createFrom(source: any = {}) {
+	        return new QualityOfLife(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.switches = this.convertValues(source["switches"], QualityOfLifeSwitch);
+	        this.sliders = this.convertValues(source["sliders"], QualityOfLifeSlider);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class QualityOfLifeChange {
+	    switches: Record<string, boolean>;
+	    sliders: Record<string, number>;
+
+	    static createFrom(source: any = {}) {
+	        return new QualityOfLifeChange(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.switches = source["switches"];
+	        this.sliders = source["sliders"];
+	    }
+	}
+
+
 	export class ShopMerchantInfo {
 	    name: string;
 	    rowCount: number;
@@ -1710,6 +1804,24 @@ export namespace core {
 	        this.itemId = source["itemId"];
 	        this.value = source["value"];
 	        this.sellQuantity = source["sellQuantity"];
+	    }
+	}
+	export class SummonColour {
+	    id: string;
+	    label: string;
+	    edge: number[];
+	    front: number[];
+
+	    static createFrom(source: any = {}) {
+	        return new SummonColour(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.edge = source["edge"];
+	        this.front = source["front"];
 	    }
 	}
 	export class TransferSkip {
