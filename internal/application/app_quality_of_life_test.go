@@ -20,6 +20,7 @@ const (
 	qolMenuOff   = 0x12000
 	qolGameOff   = 0x24000
 	qolCameraOff = 0x28000
+	qolGoodsOff  = 0x2C000
 )
 
 // qolSingleRow builds a one-row PARAM: the type name follows the row.
@@ -71,7 +72,25 @@ func qolPhantom() []byte {
 	return p
 }
 
-// qolUserData11 is the summon colour regulation with the three vanilla quality
+// qolGoods holds the three phantom finger rows. Byte 0x49 of each has the auto
+// equip bit set and different other bits.
+func qolGoods() []byte {
+	const typeOff = 0x40 + 3*24
+	const dataOff = typeOff + 0x40
+	p := make([]byte, dataOff+3*176)
+	binary.LittleEndian.PutUint16(p[0x0A:], 3)
+	binary.LittleEndian.PutUint64(p[0x10:], typeOff)
+	p[0x2D], p[0x2E] = 0x85, 7
+	copy(p[typeOff:], "EQUIP_PARAM_GOODS_ST")
+	for i, id := range []uint32{107, 113, 114} {
+		binary.LittleEndian.PutUint32(p[0x40+i*24:], id)
+		binary.LittleEndian.PutUint64(p[0x40+i*24+8:], uint64(dataOff+i*176))
+		p[dataOff+i*176+0x49] = []byte{0x01, 0x81, 0x55}[i]
+	}
+	return p
+}
+
+// qolUserData11 is the summon colour regulation with the other vanilla quality
 // of life tables added. It overwrites the raw blocks of that fixture in place.
 func qolUserData11(t *testing.T) []byte {
 	t.Helper()
@@ -94,7 +113,7 @@ func qolUserData11(t *testing.T) []byte {
 	}
 
 	bnd4 := goodSummonRegulation.bnd4()
-	binary.LittleEndian.PutUint32(bnd4[0x0C:], 5)
+	binary.LittleEndian.PutUint32(bnd4[0x0C:], 6)
 	nameOff := 0x600
 	for i, f := range []struct {
 		name    string
@@ -104,6 +123,7 @@ func qolUserData11(t *testing.T) []byte {
 		{"MenuCommonParam.param", qolMenuOff, menu},
 		{"GameSystemCommonParam.param", qolGameOff, game},
 		{"LockCamParam.param", qolCameraOff, camera},
+		{"EquipParamGoods.param", qolGoodsOff, qolGoods()},
 	} {
 		entry := 0x40 + (2+i)*0x24
 		binary.LittleEndian.PutUint64(bnd4[entry+8:], uint64(len(f.content)))
@@ -252,6 +272,50 @@ func TestSetQualityOfLifeJournal(t *testing.T) {
 			t.Fatal("setting the stored values changed UserData11")
 		}
 	})
+}
+
+func TestSetQualityOfLifePhantomFingers(t *testing.T) {
+	ud11 := qolUserData11(t)
+	app := summonApp(t, true, ud11)
+	if switches, _ := qolState(t, app); switches["phantomFingers"] != "off" {
+		t.Fatalf("vanilla = %v", switches)
+	}
+
+	seen := 0
+	for _, step := range []struct {
+		on            bool
+		before, after string
+	}{{true, "off", "on"}, {false, "on", "off"}} {
+		change := core.QualityOfLifeChange{Switches: map[string]bool{"phantomFingers": step.on}}
+		if err := app.SetQualityOfLife(change); err != nil {
+			t.Fatalf("SetQualityOfLife(%v): %v", step.on, err)
+		}
+		if switches, _ := qolState(t, app); switches["phantomFingers"] != step.after {
+			t.Fatalf("state = %v, want %v", switches["phantomFingers"], step.after)
+		}
+
+		records := app.journal.Tail()[seen:]
+		seen += len(records)
+		events := []string{
+			"quality_of_life_requested", eventAdvancedChangeBefore, eventAdvancedChangePlanned,
+			eventAdvancedChangeFinished, "quality_of_life_finished",
+		}
+		if got := recordEvents(records); !slices.Equal(got, events) {
+			t.Fatalf("events = %v, want %v", got, events)
+		}
+		got := [3]string{
+			operationField(records[3], "field"), operationField(records[3], "before"), operationField(records[3], "after"),
+		}
+		if want := [3]string{"quality_of_life_phantomFingers", step.before, step.after}; got != want {
+			t.Errorf("finished = %v, want %v", got, want)
+		}
+
+		want := summonSave(ud11)
+		want.UserData11 = app.save.UserData11
+		if !reflect.DeepEqual(app.save, want) {
+			t.Fatal("something outside UserData11 changed")
+		}
+	}
 }
 
 func TestSetQualityOfLifeFailuresLeaveUserData11Untouched(t *testing.T) {

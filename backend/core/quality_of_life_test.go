@@ -19,6 +19,7 @@ const (
 	synthLockCamOff    = 0x51000
 	synthQoLPhantomOff = 0x71000
 	synthQoLNetworkOff = 0x91000
+	synthGoodsOff      = 0xA1000
 
 	// The one row of a single-row param starts behind the header and one entry.
 	singleRowOff  = 88
@@ -34,6 +35,12 @@ const (
 	// PhantomParam holds rows 60 to 70, then 200 and 201.
 	synthSpiritPale  = synthQoLPhantomOff + 0x40 + 13*24 + 0x40 + 11*56
 	synthSpiritFaint = synthSpiritPale + 56
+	// The goods table holds rows 102, 107, 113, 114 and 135. Byte 0x49 of the
+	// three phantom fingers has bit 0 set and different other bits.
+	synthGoodsFirst = synthGoodsOff + 0x40 + 5*24 + 0x40
+	synthFinger107  = synthGoodsFirst + 176 + 0x49
+	synthFinger113  = synthGoodsFirst + 2*176 + 0x49
+	synthFinger114  = synthGoodsFirst + 3*176 + 0x49
 )
 
 // singleRowParam lays one row out as the game does: the type name follows it.
@@ -50,7 +57,7 @@ func singleRowParam(paramType string, rowSize int) []byte {
 	return p
 }
 
-// synthQoL describes the four edited tables of a synthetic regulation.
+// synthQoL describes the five edited tables of a synthetic regulation.
 type synthQoL struct {
 	menuFile, gameFile, camFile string
 	menuType, gameType, camType string
@@ -61,6 +68,9 @@ type synthQoL struct {
 	phantomSize                 int
 	paleRow, faintRow           int32
 	anchorRow                   int32
+	goodsFile, goodsType        string
+	goodsSize                   int
+	fingerRows                  [3]int32
 }
 
 // synthCam is one camera row and its distance, height and field of view.
@@ -107,6 +117,9 @@ var goodQoL = synthQoL{
 	phantomRowSize,
 	200, 201,
 	3250,
+	"EquipParamGoods.param", "EQUIP_PARAM_GOODS_ST",
+	176,
+	[3]int32{107, 113, 114},
 }
 
 func putF32(b []byte, off int, v float32) {
@@ -162,13 +175,24 @@ func (q synthQoL) bnd4() []byte {
 	network[0x2D] = 0x04
 	network[0x48] = 0x60
 
+	goods := syntheticParam(q.goodsType, 102, 5, q.goodsSize, func(row []byte) {
+		for i := range row {
+			row[i] = byte(i%79 + 1)
+		}
+	})
+	// The neighbours 102 (bit off) and 135 (bit on) must keep their byte.
+	for i, id := range []int32{102, q.fingerRows[0], q.fingerRows[1], q.fingerRows[2], 135} {
+		binary.LittleEndian.PutUint32(goods[0x40+i*24:], uint32(id))
+		goods[0x40+5*24+0x40+i*q.goodsSize+0x49] = []byte{0x80, 0x01, 0x81, 0x55, 0x41}[i]
+	}
+
 	files := map[string][]byte{
 		q.menuFile: menu, q.gameFile: game, q.camFile: cam,
-		q.phantomFile: phantom, networkParamName: network,
+		q.phantomFile: phantom, networkParamName: network, q.goodsFile: goods,
 	}
 	offsets := map[string]int{
 		q.menuFile: synthMenuOff, q.gameFile: synthGameSystemOff, q.camFile: synthLockCamOff,
-		q.phantomFile: synthQoLPhantomOff, networkParamName: synthQoLNetworkOff,
+		q.phantomFile: synthQoLPhantomOff, networkParamName: synthQoLNetworkOff, q.goodsFile: synthGoodsOff,
 	}
 	bnd4 := syntheticBND4(synthQoLBytes, files, offsets)
 	for i := 0x2000; i < len(bnd4); i++ {
@@ -213,6 +237,14 @@ func (q synthQoL) bnd4() []byte {
 	return bnd4
 }
 
+func withBytes(bnd4 []byte, values map[int]byte) []byte {
+	changed := bytes.Clone(bnd4)
+	for off, v := range values {
+		changed[off] = v
+	}
+	return changed
+}
+
 func patchQoL(t *testing.T, ud11 []byte, change QualityOfLifeChange) []byte {
 	t.Helper()
 	original := bytes.Clone(ud11)
@@ -248,6 +280,7 @@ func readQoL(t *testing.T, ud11 []byte) (states map[string]string, values map[st
 var (
 	allOff = map[string]string{
 		"respawn": "off", "compass": "off", "map": "off", "spirits": "off", "spiritColour": "off",
+		"phantomFingers": "off",
 	}
 	vanillaValues = map[string]float32{
 		"footDistance": 3.8, "footHeight": 1.45, "footFov": 48,
@@ -264,6 +297,10 @@ var (
 			synthSpiritPale: 0, synthSpiritPale + 0x04: 0, synthSpiritPale + 0x08: 1,
 			synthSpiritFaint: 0, synthSpiritFaint + 0x04: 0, synthSpiritFaint + 0x08: 1,
 		},
+	}
+	// switchBits lists the BND4 bytes each one-bit switch leaves when turned on.
+	switchBits = map[string]map[int]byte{
+		"phantomFingers": {synthFinger107: 0x00, synthFinger113: 0x80, synthFinger114: 0x54},
 	}
 	sliderOffsets = map[string][]int{
 		"footDistance":    {synthFootCam},
@@ -283,6 +320,7 @@ func allOnChange() QualityOfLifeChange {
 	return QualityOfLifeChange{
 		Switches: map[string]bool{
 			"respawn": true, "compass": true, "map": true, "spirits": true, "spiritColour": true,
+			"phantomFingers": true,
 		},
 		Sliders: map[string]float32{
 			"footDistance": 6, "footHeight": 1, "footFov": 56,
@@ -295,6 +333,7 @@ func allDefaultChange() QualityOfLifeChange {
 	return QualityOfLifeChange{
 		Switches: map[string]bool{
 			"respawn": false, "compass": false, "map": false, "spirits": false, "spiritColour": false,
+			"phantomFingers": false,
 		},
 		Sliders: maps.Clone(vanillaValues),
 	}
@@ -304,6 +343,9 @@ func allOnBytes(bnd4 []byte) []byte {
 	want := bytes.Clone(bnd4)
 	for _, values := range switchBytes {
 		want = withF32(want, values)
+	}
+	for _, values := range switchBits {
+		want = withBytes(want, values)
 	}
 	for id, value := range allOnChange().Sliders {
 		for _, off := range sliderOffsets[id] {
@@ -329,7 +371,8 @@ func TestReadQualityOfLife(t *testing.T) {
 		`{"id":"compass","label":"Longer compass range","description":"Your map markers show from 150 m. Default: 50 m.","state":"off"},` +
 		`{"id":"map","label":"Faster world map","description":"The cursor moves about twice as fast and zoom takes 0.2 s. Default: 0.5 s.","state":"off"},` +
 		`{"id":"spirits","label":"Walk through spirit ashes","description":"A spirit in your way lets you pass after 0.1 s. Default: 0.5 s.","state":"off"},` +
-		`{"id":"spiritColour","label":"Natural spirit ash colours","description":"Spirit ashes lose their pale glow and show their own colours.","state":"off"}` +
+		`{"id":"spiritColour","label":"Natural spirit ash colours","description":"Spirit ashes lose their pale glow and show their own colours.","state":"off"},` +
+		`{"id":"phantomFingers","label":"Keep phantom fingers out of quick slots","description":"The finger you get as an invader goes to your inventory only.","state":"off"}` +
 		`],"sliders":[` +
 		`{"id":"footDistance","group":"On foot","label":"Distance","unit":" m","min":2.5,"max":8,"step":0.1,"default":3.8,"value":3.8},` +
 		`{"id":"footHeight","group":"On foot","label":"Height","unit":" m","min":1,"max":2.5,"step":0.01,"default":1.45,"value":1.45},` +
@@ -512,6 +555,7 @@ func TestQualityOfLifeCustomValuesSurvivePartialChanges(t *testing.T) {
 	states, values := readQoL(t, ud11)
 	wantStates := map[string]string{
 		"respawn": "custom", "compass": "custom", "map": "off", "spirits": "off", "spiritColour": "custom",
+		"phantomFingers": "off",
 	}
 	if !maps.Equal(states, wantStates) || values["footDistance"] != 12 || values["footHeight"] != 3 {
 		t.Fatalf("read = %v, %v", states, values)
@@ -545,6 +589,46 @@ func TestQualityOfLifeDoesNotNeedRow3010(t *testing.T) {
 	q := goodQoL
 	q.unusedRow = 3011
 	readQoL(t, patchQoL(t, summonUserData11(t, q.bnd4()), allOnChange()))
+}
+
+func TestPatchQualityOfLifePhantomFingers(t *testing.T) {
+	bnd4 := goodQoL.bnd4()
+	on := withBytes(bnd4, switchBits["phantomFingers"])
+	change := func(v bool) QualityOfLifeChange {
+		return QualityOfLifeChange{Switches: map[string]bool{"phantomFingers": v}}
+	}
+	check := func(t *testing.T, ud11 []byte, state string, want []byte) {
+		t.Helper()
+		states := maps.Clone(allOff)
+		states["phantomFingers"] = state
+		if got, _ := readQoL(t, ud11); !maps.Equal(got, states) {
+			t.Errorf("states = %v, want %v", got, states)
+		}
+		assertRegulation(t, ud11, want)
+	}
+
+	vanilla := summonUserData11(t, bnd4)
+	check(t, vanilla, "off", bnd4)
+	patched := patchQoL(t, vanilla, change(true))
+	check(t, patched, "on", on)
+	check(t, patchQoL(t, patched, change(false)), "off", bnd4)
+
+	// One row, then two rows, already without the bit.
+	for name, offs := range map[string][]int{
+		"row 107": {synthFinger107}, "row 113": {synthFinger113}, "row 114": {synthFinger114},
+		"rows 107 and 114": {synthFinger107, synthFinger114},
+	} {
+		t.Run(name+" differs", func(t *testing.T) {
+			custom := bytes.Clone(bnd4)
+			for _, off := range offs {
+				custom[off] = on[off]
+			}
+			ud11 := summonUserData11(t, custom)
+			check(t, ud11, "custom", custom)
+			check(t, patchQoL(t, ud11, change(true)), "on", on)
+			check(t, patchQoL(t, ud11, change(false)), "off", bnd4)
+		})
+	}
 }
 
 // independentBlocksUserData11 compresses every 64 KiB on its own, so that no
@@ -605,14 +689,16 @@ func TestPatchQualityOfLifeRewritesOnlyChangedTables(t *testing.T) {
 	before := zstdBlocksOf(t, ud11)
 
 	// Block n holds BND4 offsets n*64 KiB onwards: menu 1, game system 3, camera 5,
-	// phantom 7.
+	// phantom 7, goods 10.
 	for _, tc := range []struct {
 		name    string
 		change  QualityOfLifeChange
 		want    []byte
 		rewrite []int
 	}{
-		{"all", allOnChange(), allOnBytes(bnd4), []int{1, 3, 5, 7}},
+		{"all", allOnChange(), allOnBytes(bnd4), []int{1, 3, 5, 7, 10}},
+		{"phantom fingers only", QualityOfLifeChange{Switches: map[string]bool{"phantomFingers": true}},
+			withBytes(bnd4, switchBits["phantomFingers"]), []int{10}},
 		{"spirit colour only", QualityOfLifeChange{Switches: map[string]bool{"spiritColour": true}},
 			withF32(bnd4, switchBytes["spiritColour"]), []int{7}},
 		{"menu only", QualityOfLifeChange{Switches: map[string]bool{"respawn": true, "spirits": false}},
@@ -671,6 +757,15 @@ func TestPatchQualityOfLifeNoRoom(t *testing.T) {
 			t.Errorf("error on a full save = %v", err)
 		}
 	}
+
+	untouched := bytes.Clone(full)
+	patched, err = PatchQualityOfLife(full, QualityOfLifeChange{Switches: map[string]bool{"phantomFingers": true}})
+	if patched != nil || err == nil || !strings.Contains(err.Error(), "no room left") {
+		t.Errorf("phantom fingers on a full save = %d bytes, %v", len(patched), err)
+	}
+	if !bytes.Equal(full, untouched) {
+		t.Error("input was modified")
+	}
 }
 
 func TestQualityOfLifeColoursAndNetworkPresetSurviveEachOther(t *testing.T) {
@@ -707,6 +802,7 @@ func TestQualityOfLifeColoursAndNetworkPresetSurviveEachOther(t *testing.T) {
 			states, values := readQoL(t, ud11)
 			wantStates := map[string]string{
 				"respawn": "on", "compass": "on", "map": "on", "spirits": "on", "spiritColour": "on",
+				"phantomFingers": "on",
 			}
 			if !maps.Equal(states, wantStates) || !maps.Equal(values, allOnChange().Sliders) {
 				t.Errorf("settings = %v, %v", states, values)
@@ -773,6 +869,13 @@ func TestQualityOfLifeRefusals(t *testing.T) {
 		{"missing anchor row 3250", "no row 3250", func(q *synthQoL) { q.anchorRow = 3251 }},
 		{"missing row 200", "no row 200", func(q *synthQoL) { q.paleRow = 199 }},
 		{"missing row 201", "no row 201", func(q *synthQoL) { q.faintRow = 202 }},
+		{"no goods table", "EquipParamGoods.param not found", func(q *synthQoL) { q.goodsFile = "E.param" }},
+		{"wrong goods type", layout, func(q *synthQoL) { q.goodsType = "OTHER_PARAM_ST" }},
+		{"shorter goods row", layout, func(q *synthQoL) { q.goodsSize = 160 }},
+		{"longer goods row", layout, func(q *synthQoL) { q.goodsSize = 192 }},
+		{"missing row 107", "no row 107", func(q *synthQoL) { q.fingerRows[0] = 108 }},
+		{"missing row 113", "no row 113", func(q *synthQoL) { q.fingerRows[1] = 112 }},
+		{"missing row 114", "no row 114", func(q *synthQoL) { q.fingerRows[2] = 115 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := goodQoL
