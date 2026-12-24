@@ -104,8 +104,18 @@ describe('OnlineWorldTab', () => {
         expect(apply().disabled).toBe(false);
     });
 
+    it('works for a PC save and says that the settings do not work there', async () => {
+        read.mockResolvedValue(settings());
+        render(<OnlineWorldTab platform="PC" />);
+        await screen.findByText('Invasions');
+        expect(screen.getByText('Note: these settings work on PS4/PS5 only. You can change them in a PC save, but they will not work on PC.')).toBeTruthy();
+
+        fireEvent.click(toggle('messages'));
+        await act(async () => { fireEvent.click(apply()); });
+        expect(write).toHaveBeenCalledWith({ messages: true });
+    });
+
     it.each([
-        ['PC', 'Online world settings are available for PS4 / PS5 saves only.'],
         [null, 'Load a save file first'],
     ])('offers nothing for platform %s and does not read the save', async (platform, text) => {
         await act(async () => { render(<OnlineWorldTab platform={platform} />); });

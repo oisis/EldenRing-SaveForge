@@ -2,7 +2,7 @@
 
 > **Type**: Design doc
 > **Status**: ⚠️ Implemented, partly checked on PC, offline
-> **Scope**: Shorter breaks between invasions and hiding what other players leave in the world, stored in `regulation.bin`. PS4 / PS5 saves only.
+> **Scope**: Shorter breaks between invasions and hiding what other players leave in the world, stored in `regulation.bin`. Works on PS4 / PS5 only.
 
 ## Overview
 
@@ -57,7 +57,6 @@ Only the fields of the requested switches are written.
 
 ## Refusals
 
-- PC saves.
 - A changed value in a regulation with the older DFLT compression.
 - An unexpected table type or row size, or a missing row. One such table refuses
   all four switches.
@@ -69,12 +68,18 @@ leaves the save as it was.
 
 ## Space in the save
 
-The changes are stored as [small compressed
+The changes in a PS4 save are stored as [small compressed
 blocks](49-ps4-zstd-rawblock-patch.md#small-compressed-blocks). On a PS4 1.16.1 save
 the four switches cost about 5 KB, and 6.4 KB together with the own colour. Older
 settings still use raw blocks, about 60 KB each.
 
 Setting a switch back to default restores the game values, but not the space.
+
+## PC saves
+
+PC saves can be changed, but the settings do not work on PC. The tab says so. The
+whole regulation is compressed again and its MD5 is updated, as for the network
+parameters.
 
 ## Activation
 

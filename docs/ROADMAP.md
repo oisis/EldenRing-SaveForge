@@ -95,7 +95,8 @@
 ### Online World and own character colour (PS4 / PS5)
 - **Advanced → Online World**: shorter breaks between invasions, and hidden messages, bloodstains and ghosts, read and written with `core.ReadOnlineWorld` / `core.PatchOnlineWorld` → spec/59
 - **Advanced → Player Colours → Your character**: seven glows or none, written with `core.PatchPlayerColour` and the role `own` → spec/57
-- Stored as small compressed blocks by `repackRegulationSmall` (`backend/core/regulation.go`, `zstd_blocks.go`) → spec/49
+- PC saves can be changed in all three tabs (Player Colours, Quality of Life, Online World), with a note that the settings do not work on PC
+- PS4 saves store them as small compressed blocks with `repackRegulationSmall` (`backend/core/regulation.go`, `zstd_blocks.go`) → spec/49
 - Files: `backend/core/online_world.go`, `internal/application/app_online_world.go`, `frontend/src/components/OnlineWorldTab.tsx`
 - Tests: `backend/core/online_world_test.go`, `backend/core/regulation_small_test.go`, `internal/application/app_online_world_test.go`
 - ⚠️ Partly checked on PC, offline; not on a console or in online play → spec/59

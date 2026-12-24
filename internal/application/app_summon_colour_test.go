@@ -134,6 +134,24 @@ func summonApp(t *testing.T, debug bool, ud11 []byte) *App {
 	return app
 }
 
+// pcUserData11 stores a PS4 UserData11 the way a PC save does: an MD5 before the
+// " GER" header.
+func pcUserData11(ps4 []byte) []byte {
+	block := bytes.Clone(ps4)
+	copy(block, " GER")
+	sum := core.ComputeMD5(block)
+	return append(sum[:], block...)
+}
+
+// assertPCUserData11 checks the MD5 that the PC game compares on load.
+func assertPCUserData11(t *testing.T, app *App) {
+	t.Helper()
+	ud11 := app.save.UserData11
+	if sum := core.ComputeMD5(ud11[0x10:]); !bytes.Equal(ud11[:0x10], sum[:]) {
+		t.Error("the MD5 does not match the regulation")
+	}
+}
+
 func assertSavedColour(t *testing.T, app *App, want string) {
 	t.Helper()
 	if got, err := app.GetSummonColour(); err != nil || got != want {
@@ -226,11 +244,18 @@ func TestSetSummonColourChangesOnlyUserData11(t *testing.T) {
 	}
 }
 
+func TestSetSummonColourOnPC(t *testing.T) {
+	app := summonApp(t, false, pcUserData11(goodSummonRegulation.userData11(t)))
+	app.save.Platform = core.PlatformPC
+	if err := app.SetSummonColour("green"); err != nil {
+		t.Fatalf("SetSummonColour: %v", err)
+	}
+	assertSavedColour(t, app, "green")
+	assertPCUserData11(t, app)
+}
+
 func TestSetSummonColourFailuresLeaveUserData11Untouched(t *testing.T) {
 	valid := goodSummonRegulation.userData11(t)
-	// A PC UserData11 puts a 16-byte MD5 before the " GER" header.
-	pc := append(make([]byte, 0x10), valid...)
-	pc[0x10], pc[0x11] = 0x20, 0x47
 	// Shortened by one byte, so the ciphertext is no longer block aligned.
 	truncated := valid[:len(valid)-1]
 
@@ -242,7 +267,6 @@ func TestSetSummonColourFailuresLeaveUserData11Untouched(t *testing.T) {
 		{"empty UserData11", "green", "no UserData11", []byte{}, core.PlatformPS},
 		{"unknown id", "renderer-secret-id", "unknown summon colour", valid, core.PlatformPS},
 		{"custom is not selectable", "custom", "unknown summon colour", valid, core.PlatformPS},
-		{"PC save", "green", "PC save", pc, core.PlatformPC},
 		{"garbage regulation", "green", "extract regulation", bytes.Repeat([]byte{0xAB}, 0x210), core.PlatformPS},
 		{"truncated regulation", "green", "extract regulation", truncated, core.PlatformPS},
 		{"no row 61", "green", "no row 61", summonRegulation{"PHANTOM_PARAM_ST", 62}.userData11(t), core.PlatformPS},

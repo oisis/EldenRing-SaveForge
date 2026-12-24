@@ -9,7 +9,7 @@ import (
 )
 
 // The quality of life settings are a few f32 and one-bit fields of the regulation
-// embedded in UserData11, on PS4 saves only. Only the requested settings change.
+// embedded in UserData11. Only the requested settings change.
 
 const (
 	menuCommonParamName = "MenuCommonParam.param"
@@ -336,12 +336,12 @@ func switchWrites(settings []switchSetting, requested map[string]bool) []fieldWr
 
 // paramRows is an unpacked regulation and the BND4 offset of every located row.
 type paramRows struct {
-	*ps4Regulation
+	*openedRegulation
 	rowOff map[paramRow]int
 }
 
-func newParamRows(ps4 *ps4Regulation) paramRows {
-	return paramRows{ps4, map[paramRow]int{}}
+func newParamRows(opened *openedRegulation) paramRows {
+	return paramRows{opened, map[paramRow]int{}}
 }
 
 type qualityOfLifeRegulation struct {
@@ -352,12 +352,12 @@ type qualityOfLifeRegulation struct {
 // openQualityOfLife unpacks UserData11 and locates every edited row, so that one
 // unexpected table refuses the whole feature.
 func openQualityOfLife(ud11 []byte) (*qualityOfLifeRegulation, error) {
-	ps4, err := openPS4Regulation(ud11, "quality of life")
+	opened, err := openRegulation(ud11)
 	if err != nil {
 		return nil, err
 	}
 
-	reg := &qualityOfLifeRegulation{paramRows: newParamRows(ps4)}
+	reg := &qualityOfLifeRegulation{paramRows: newParamRows(opened)}
 	for _, row := range qualityOfLifeRows {
 		if err := reg.locate(row); err != nil {
 			return nil, err

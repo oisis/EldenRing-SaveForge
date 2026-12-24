@@ -205,10 +205,20 @@ func TestSetOnlineWorldKeepsCustom(t *testing.T) {
 	}
 }
 
+func TestSetOnlineWorldOnPC(t *testing.T) {
+	app := summonApp(t, false, pcUserData11(onlineUserData11(t, 900)))
+	app.save.Platform = core.PlatformPC
+	if err := app.SetOnlineWorld(map[string]bool{"messages": true}); err != nil {
+		t.Fatalf("SetOnlineWorld: %v", err)
+	}
+	if got := onlineState(t, app); got["messages"] != "on" || got["breaks"] != "off" {
+		t.Errorf("after = %v", got)
+	}
+	assertPCUserData11(t, app)
+}
+
 func TestSetOnlineWorldFailuresLeaveUserData11Untouched(t *testing.T) {
 	valid := onlineUserData11(t, 900)
-	pc := append(make([]byte, 0x10), valid...)
-	pc[0x10], pc[0x11] = 0x20, 0x47
 	hide := map[string]bool{"messages": true}
 
 	for _, tc := range []struct {
@@ -219,7 +229,6 @@ func TestSetOnlineWorldFailuresLeaveUserData11Untouched(t *testing.T) {
 		{"empty UserData11", "no UserData11", hide, []byte{}},
 		{"unknown id", "unknown online world switch",
 			map[string]bool{"messages": true, "renderer-secret-id": true}, valid},
-		{"PC save", "PC save", hide, pc},
 		{"garbage regulation", "extract regulation", hide, bytes.Repeat([]byte{0xAB}, 0x210)},
 		{"no online world tables", "not found", hide, goodSummonRegulation.userData11(t)},
 	} {

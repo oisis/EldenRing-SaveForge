@@ -53,7 +53,7 @@ export function PlayerColoursTab({platform}: PlayerColoursTabProps) {
     // The panel is remounted per role, so the chosen radio takes the focus back.
     const [switched, setSwitched] = useState(false);
 
-    if (!platform || platform === 'PC') return <SummonColourTab platform={platform} />;
+    if (!platform) return <SummonColourTab platform={platform} />;
 
     const roleSwitch = (
         <div role="radiogroup" aria-label="Player role"

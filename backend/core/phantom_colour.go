@@ -6,8 +6,8 @@ import (
 )
 
 // A player colour is the tint of another player's phantom. Each role edits its
-// own row of PhantomParam inside the regulation embedded in UserData11, on PS4
-// saves only. Only the six RGB bytes of that row change. The summon colour is
+// own row of PhantomParam inside the regulation embedded in UserData11.
+// Only the six RGB bytes of that row change. The summon colour is
 // the colour of the cooperators. The role "own" is the player's own character,
 // which edits a different field; see online_world.go.
 
@@ -173,8 +173,8 @@ func findPlayerColourRole(role string) (playerColourRole, error) {
 
 // openPlayerColour unpacks UserData11 and returns the BND4 offset of the six
 // colour bytes of a role.
-func openPlayerColour(ud11 []byte, role playerColourRole) (*ps4Regulation, int, error) {
-	reg, err := openPS4Regulation(ud11, role.setting)
+func openPlayerColour(ud11 []byte, role playerColourRole) (*openedRegulation, int, error) {
+	reg, err := openRegulation(ud11)
 	if err != nil {
 		return nil, 0, err
 	}

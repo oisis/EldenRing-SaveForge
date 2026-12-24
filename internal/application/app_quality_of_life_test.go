@@ -318,10 +318,27 @@ func TestSetQualityOfLifePhantomFingers(t *testing.T) {
 	}
 }
 
+func TestSetQualityOfLifeOnPC(t *testing.T) {
+	app := summonApp(t, false, pcUserData11(qolUserData11(t)))
+	app.save.Platform = core.PlatformPC
+	change := core.QualityOfLifeChange{Switches: map[string]bool{"respawn": true}}
+	if err := app.SetQualityOfLife(change); err != nil {
+		t.Fatalf("SetQualityOfLife: %v", err)
+	}
+	got, err := app.GetQualityOfLife()
+	if err != nil {
+		t.Fatalf("GetQualityOfLife: %v", err)
+	}
+	for _, s := range got.Switches {
+		if want := s.ID == "respawn"; (s.State == "on") != want {
+			t.Errorf("%s = %q", s.ID, s.State)
+		}
+	}
+	assertPCUserData11(t, app)
+}
+
 func TestSetQualityOfLifeFailuresLeaveUserData11Untouched(t *testing.T) {
 	valid := qolUserData11(t)
-	pc := append(make([]byte, 0x10), valid...)
-	pc[0x10], pc[0x11] = 0x20, 0x47
 	respawn := core.QualityOfLifeChange{Switches: map[string]bool{"respawn": true}}
 
 	for _, tc := range []struct {
@@ -334,7 +351,6 @@ func TestSetQualityOfLifeFailuresLeaveUserData11Untouched(t *testing.T) {
 			core.QualityOfLifeChange{Switches: map[string]bool{"renderer-secret-id": true}}, valid},
 		{"out of range", "footFov must be", core.QualityOfLifeChange{
 			Switches: map[string]bool{"respawn": true}, Sliders: map[string]float32{"footFov": 90}}, valid},
-		{"PC save", "PC save", respawn, pc},
 		{"garbage regulation", "extract regulation", respawn, bytes.Repeat([]byte{0xAB}, 0x210)},
 		{"no quality of life tables", "not found", respawn, goodSummonRegulation.userData11(t)},
 	} {

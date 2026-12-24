@@ -80,7 +80,7 @@ export function SummonColourTab({platform, role = COOPERATOR_ROLE, roleSwitch}: 
         setError('');
         setApplying(false);
         showSavedColour('');
-        if (!platform || platform === 'PC') return;
+        if (!platform) return;
         Promise.all([role.getPalette(), role.getColour()])
             .then(([colours, id]) => {
                 if (session.current !== current) return;
@@ -110,7 +110,6 @@ export function SummonColourTab({platform, role = COOPERATOR_ROLE, roleSwitch}: 
     };
 
     if (!platform) return message('Load a save file first');
-    if (platform === 'PC') return message('Summon colour is available for PS4 / PS5 saves only.');
     const status = error || (saved ? '' : 'Loading regulation data...');
     if (status && !roleSwitch) return message(status);
 

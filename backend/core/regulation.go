@@ -495,21 +495,16 @@ func ValidateNetworkParams(p NetworkParamValues) error {
 	return nil
 }
 
-// ps4Regulation is the unpacked regulation of a PS4 / PS5 save.
-type ps4Regulation struct {
+// openedRegulation is the unpacked regulation of a save.
+type openedRegulation struct {
 	blob      []byte
 	bnd4      []byte
 	iv        []byte
 	dcxFormat string
 }
 
-// openPS4Regulation unpacks UserData11 and rejects PC saves. feature names the
-// setting in that rejection.
-func openPS4Regulation(ud11 []byte, feature string) (*ps4Regulation, error) {
-	if ud11RegulationOffset(ud11) != ud11UnkSize {
-		return nil, fmt.Errorf("%s is supported on PS4 / PS5 saves only, this is a PC save", feature)
-	}
-
+// openRegulation unpacks UserData11 of a PC or PS4 / PS5 save.
+func openRegulation(ud11 []byte) (*openedRegulation, error) {
 	blob, iv, dcxFormat, err := extractRegulation(ud11)
 	if err != nil {
 		return nil, fmt.Errorf("extract regulation: %w", err)
@@ -518,7 +513,7 @@ func openPS4Regulation(ud11 []byte, feature string) (*ps4Regulation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decompress DCX: %w", err)
 	}
-	return &ps4Regulation{blob, bnd4, iv, dcxFormat}, nil
+	return &openedRegulation{blob, bnd4, iv, dcxFormat}, nil
 }
 
 // findParamRowOffset returns the BND4 offset of one row of a PARAM table and

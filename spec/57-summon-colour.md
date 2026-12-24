@@ -2,7 +2,7 @@
 
 > **Type**: Design doc
 > **Status**: ⚠️ Implemented, partly confirmed in game on PC 1.17.2
-> **Scope**: Colours of cooperators, invaders, Hunters and your own character, stored in `regulation.bin`. PS4 / PS5 saves only.
+> **Scope**: Colours of cooperators, invaders, Hunters and your own character, stored in `regulation.bin`. Works on PS4 / PS5 only.
 
 ## Overview
 
@@ -78,7 +78,7 @@ Your character. It is not verified whether other players see this colour.
 
 ## Limits
 
-- PC saves are refused.
+- PC saves can be changed, but the settings do not work on PC. The tab says so.
 - A regulation with the older DFLT compression is refused. Changing it needs a
   full recompression, and it is not known whether the console accepts the result.
 - An unexpected table type, row size or a missing row is refused.

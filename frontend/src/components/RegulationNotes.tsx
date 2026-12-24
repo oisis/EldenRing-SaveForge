@@ -22,6 +22,9 @@ export function RegulationNotes({banRisk, activationSteps}: RegulationNotesProps
                         </li>
                     ))}
                 </ol>
+                <p className="text-sm text-muted-foreground/70 italic mt-2">
+                    Note: these settings work on PS4/PS5 only. You can change them in a PC save, but they will not work on PC.
+                </p>
             </div>
         </>
     );

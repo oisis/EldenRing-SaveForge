@@ -72,6 +72,45 @@ func summonUserData11(t *testing.T, bnd4 []byte) []byte {
 	return syntheticPS4UserData11(t, rawBlockDCX(t, bnd4, zstdDecompBlockSize))
 }
 
+// asPCUserData11 stores a PS4 UserData11 the way a PC save does: with the " GER"
+// header and an MD5 in front.
+func asPCUserData11(ps4 []byte) []byte {
+	block := bytes.Clone(ps4)
+	copy(block, " GER")
+	return userData11For(block, PlatformPC)
+}
+
+// assertPCPatchMatchesPS4 applies one change to a save stored as PC and as PS4.
+// Both must hold the same game data, and the PC file must stay valid.
+func assertPCPatchMatchesPS4(t *testing.T, ps4 []byte, patch func(ud11 []byte) ([]byte, error)) []byte {
+	t.Helper()
+	fromPS4, err := patch(ps4)
+	if err != nil {
+		t.Fatalf("patch PS4: %v", err)
+	}
+	pc := asPCUserData11(ps4)
+	original := bytes.Clone(pc)
+	patched, err := patch(pc)
+	if err != nil {
+		t.Fatalf("patch PC: %v", err)
+	}
+	if !bytes.Equal(pc, original) {
+		t.Error("input was modified")
+	}
+	if bytes.Equal(patched, original) {
+		t.Error("nothing was changed")
+	}
+	const header = ud11MD5Size + ud11UnkSize
+	if len(patched) != len(original) || !bytes.Equal(patched[ud11MD5Size:header], original[ud11MD5Size:header]) {
+		t.Errorf("length = %d, want %d, or the header changed", len(patched), len(original))
+	}
+	if sum := ComputeMD5(patched[ud11MD5Size:]); !bytes.Equal(patched[:ud11MD5Size], sum[:]) {
+		t.Error("the MD5 does not match the patched regulation")
+	}
+	assertRegulation(t, patched, unpackRegulation(t, fromPS4))
+	return patched
+}
+
 func unpackRegulation(t *testing.T, ud11 []byte) []byte {
 	t.Helper()
 	blob, _, format, err := extractRegulation(ud11)
@@ -186,15 +225,21 @@ func TestSummonColourAndNetworkPresetSurviveEachOther(t *testing.T) {
 	assertRegulation(t, colourFirst, unpackRegulation(t, presetFirst))
 }
 
+func TestSummonColourOnPC(t *testing.T) {
+	bnd4, _ := goodPhantom.bnd4()
+	patched := assertPCPatchMatchesPS4(t, summonUserData11(t, bnd4), func(ud11 []byte) ([]byte, error) {
+		return PatchSummonColour(ud11, "green")
+	})
+	if id, err := ReadSummonColour(patched); id != "green" || err != nil {
+		t.Errorf("read = %q, %v", id, err)
+	}
+}
+
 func TestSummonColourRefusals(t *testing.T) {
 	ps4 := func(p synthPhantom) []byte {
 		bnd4, _ := p.bnd4()
 		return summonUserData11(t, bnd4)
 	}
-	// A PC UserData11 puts an MD5 before the " GER" header.
-	pc := append(make([]byte, ud11MD5Size), ps4(goodPhantom)...)
-	pc[ud11MD5Size], pc[ud11MD5Size+1] = 0x20, 0x47
-
 	with := func(change func(*synthPhantom)) []byte {
 		p := goodPhantom
 		change(&p)
@@ -205,7 +250,6 @@ func TestSummonColourRefusals(t *testing.T) {
 		name, wantErr string
 		ud11          []byte
 	}{
-		{"PC save", "this is a PC save", pc},
 		{"empty UserData11", "too short", nil},
 		{"no PhantomParam", "not found", with(func(p *synthPhantom) { p.file = "Other.param" })},
 		{"missing row 61", "no row 61", with(func(p *synthPhantom) { p.firstRow = 62 })},

@@ -174,8 +174,17 @@ describe('SummonColourTab', () => {
         expect(applyButton().disabled).toBe(false);
     });
 
+    it('works for a PC save and says that the colour does not work there', async () => {
+        render(<SummonColourTab platform="PC" />);
+        await screen.findByText('Cooperator colour');
+        expect(screen.getByText('Note: these settings work on PS4/PS5 only. You can change them in a PC save, but they will not work on PC.')).toBeTruthy();
+
+        fireEvent.click(swatch('Green'));
+        await act(async () => { fireEvent.click(applyButton()); });
+        expect(setColour).toHaveBeenCalledWith('green');
+    });
+
     it.each([
-        ['PC', 'Summon colour is available for PS4 / PS5 saves only.'],
         [null, 'Load a save file first'],
     ])('offers nothing for platform %s and does not read the save', async (platform, text) => {
         await act(async () => { render(<SummonColourTab platform={platform} />); });
