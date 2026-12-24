@@ -102,6 +102,19 @@ func TestPatchPlayerColourChangesOnlyTheRoleRow(t *testing.T) {
 	}
 }
 
+func TestPatchPlayerColourOnPC(t *testing.T) {
+	vanilla := summonUserData11(t, vanillaRoles())
+	for _, r := range documentedRoles {
+		t.Run(r.role, func(t *testing.T) {
+			assertRole(t, asPCUserData11(vanilla), r.role, r.vanilla.ID)
+			patched := assertPCPatchMatchesPS4(t, vanilla, func(ud11 []byte) ([]byte, error) {
+				return PatchPlayerColour(ud11, r.role, "green")
+			})
+			assertRole(t, patched, r.role, "green")
+		})
+	}
+}
+
 func TestPlayerColourRefusals(t *testing.T) {
 	ps4 := func(change func(*synthPhantom)) []byte {
 		p := goodPhantom
@@ -110,8 +123,6 @@ func TestPlayerColourRefusals(t *testing.T) {
 		return summonUserData11(t, bnd4)
 	}
 	valid := summonUserData11(t, vanillaRoles())
-	pc := append(make([]byte, ud11MD5Size), valid...)
-	pc[ud11MD5Size], pc[ud11MD5Size+1] = 0x20, 0x47
 
 	dcx, err := compressDCX(vanillaRoles(), dcxFormatDFLT)
 	if err != nil {
@@ -133,7 +144,6 @@ func TestPlayerColourRefusals(t *testing.T) {
 
 	for _, r := range documentedRoles {
 		t.Run(r.role, func(t *testing.T) {
-			assertRefused(t, pc, r.role, "green", "this is a PC save")
 			assertRefused(t, dflt, r.role, "green", "(DFLT) is not supported")
 			assertRefused(t, ps4(func(p *synthPhantom) { p.file = "Other.param" }), r.role, "green", "not found")
 			assertRefused(t, ps4(func(p *synthPhantom) { p.paramType = "OTHER_PARAM_ST" }), r.role, "green", "unexpected type or layout")

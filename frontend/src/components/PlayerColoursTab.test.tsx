@@ -178,8 +178,19 @@ describe('PlayerColoursTab', () => {
         expect(document.activeElement).toBe(radio('Hunters'));
     });
 
+    it('offers every role for a PC save and says that the colours do not work there', async () => {
+        render(<PlayerColoursTab platform="PC" />);
+        await screen.findByRole('button', { name: 'Apply' });
+        expect(screen.getAllByRole('radio')).toHaveLength(4);
+
+        await switchTo('Hunters');
+        expect(screen.getByText('Note: these settings work on PS4/PS5 only. You can change them in a PC save, but they will not work on PC.')).toBeTruthy();
+        fireEvent.click(swatch('Green'));
+        await act(async () => { fireEvent.click(applyButton()); });
+        expect(setColour).toHaveBeenCalledWith('hunters', 'green');
+    });
+
     it.each([
-        ['PC', 'Summon colour is available for PS4 / PS5 saves only.'],
         [null, 'Load a save file first'],
     ])('shows no role switch for platform %s and does not read the save', async (platform, text) => {
         await act(async () => { render(<PlayerColoursTab platform={platform} />); });

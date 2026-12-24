@@ -22,7 +22,7 @@ export const heading = (text: string) => (
     <h3 className="text-xs font-black uppercase tracking-[0.15em] text-foreground/80 mb-1">{text}</h3>
 );
 
-// Reads the settings of a PS4 save and holds the player's unapplied changes.
+// Reads the settings of the loaded save and holds the player's unapplied changes.
 export function useRegulationSettings<Settings, Draft>(
     platform: string | null, read: () => Promise<Settings>, emptyDraft: Draft,
 ) {
@@ -43,7 +43,7 @@ export function useRegulationSettings<Settings, Draft>(
         showSaved(null);
         setError('');
         setApplying(false);
-        if (!platform || platform === 'PC') return;
+        if (!platform) return;
         read()
             .then(settings => {
                 if (session.current === current) showSaved(settings);

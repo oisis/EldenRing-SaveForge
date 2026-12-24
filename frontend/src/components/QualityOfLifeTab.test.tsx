@@ -221,8 +221,17 @@ describe('QualityOfLifeTab', () => {
         expect(toast.success).not.toHaveBeenCalled();
     });
 
+    it('works for a PC save and says that the settings do not work there', async () => {
+        render(<QualityOfLifeTab platform="PC" />);
+        await screen.findByText('Comfort');
+        expect(screen.getByText('Note: these settings work on PS4/PS5 only. You can change them in a PC save, but they will not work on PC.')).toBeTruthy();
+
+        fireEvent.click(toggle('Faster respawn'));
+        await act(async () => { fireEvent.click(apply()); });
+        expect(write).toHaveBeenCalledWith({ switches: { respawn: true }, sliders: {} });
+    });
+
     it.each([
-        ['PC', 'Quality of life settings are available for PS4 / PS5 saves only.'],
         [null, 'Load a save file first'],
     ])('offers nothing for platform %s and does not read the save', async (platform, text) => {
         await act(async () => { render(<QualityOfLifeTab platform={platform} />); });

@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### feat(regulation): open three Advanced tabs for PC saves
+
+Player Colours, Quality of Life and Online World can now be changed in PC saves too.
+The settings still work on PS4 / PS5 only, and each tab now has a note that says they
+will not work on PC.
+
 ## [1.10.1] - 2026-12-23
 
 ### feat(regulation): online world switches and own character colour

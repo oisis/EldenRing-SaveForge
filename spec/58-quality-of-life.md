@@ -2,7 +2,7 @@
 
 > **Type**: Design doc
 > **Status**: ⚠️ Implemented, partly confirmed in game on PC 1.17.2
-> **Scope**: Shorter waiting times, compass range, spirit ash colours, phantom fingers and camera, stored in `regulation.bin`. PS4 / PS5 saves only.
+> **Scope**: Shorter waiting times, compass range, spirit ash colours, phantom fingers and camera, stored in `regulation.bin`. Works on PS4 / PS5 only.
 
 ## Overview
 
@@ -144,7 +144,7 @@ it is refused with a message that says so.
 
 ## Limits
 
-- PC saves are refused.
+- PC saves can be changed, but the settings do not work on PC. The tab says so.
 - A changed value in a regulation with the older DFLT compression is refused.
 - An unexpected table type, row size, a missing row or a value that is not a
   number is refused. This includes regulation 1.16, where

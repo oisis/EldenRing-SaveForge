@@ -163,13 +163,13 @@ Playing online with an edited save can get your account banned. SaveForge starts
 - Manual sliders with validation and in-app activation instructions
 - Dangerous networking operations are labelled and gated by the active safety profile
 
-**Advanced / Player Colours, Online World and Quality of Life (PS4 / PS5 saves)**
+**Advanced / Player Colours, Online World and Quality of Life (work on PS4 / PS5 only)**
 - Separate colours for cooperators, invaders and Hunters: the game's default, green, grey, turquoise, pink or yellow
 - A glow for your own character: gold, violet, blue, turquoise, red outline, orange outline or golden ghost
 - Shorter breaks between invasions, and hidden messages, bloodstains or ghosts of other players, each with its own switch
 - Faster respawn, longer compass range, faster world map, walking through spirit ashes sooner, natural spirit ash colours and phantom fingers kept out of your quick slots, each with its own switch
 - Camera distance, height and field of view, separately on foot and on Torrent
-- Ban-risk notice and activation steps in these tabs
+- Ban-risk notice and activation steps in these tabs; PC saves can be changed too, but the settings will not work on PC
 
 **Templates**
 - Global Templates library for reusable build templates

@@ -7,8 +7,8 @@ import (
 )
 
 // The online world settings and the own character colour live in the regulation
-// embedded in UserData11, on PS4 saves only. They are written as small
-// compressed blocks, and only the requested setting changes.
+// embedded in UserData11. PS4 saves get them as small compressed blocks, and only
+// the requested setting changes.
 
 const (
 	coolTimeParamName = "CoolTimeParam.param"
@@ -103,7 +103,7 @@ func PatchOnlineWorld(ud11 []byte, switches map[string]bool) ([]byte, error) {
 	if !changed {
 		return slices.Clone(ud11), nil
 	}
-	return sealSmallBlocks(ud11, reg.ps4Regulation, "online world settings")
+	return sealSmallBlocks(ud11, reg.openedRegulation, "online world settings")
 }
 
 // --- internal ---
@@ -161,12 +161,12 @@ func hideFields(regions []paramRow, bit byte) []switchField {
 // openOnlineWorld unpacks UserData11 and locates every edited row, so that one
 // unexpected table refuses the whole feature.
 func openOnlineWorld(ud11 []byte) (*paramRows, []switchSetting, error) {
-	ps4, err := openPS4Regulation(ud11, "online world")
+	opened, err := openRegulation(ud11)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	reg := newParamRows(ps4)
+	reg := newParamRows(opened)
 	for _, row := range invasionBreakRows() {
 		if err := reg.locate(row); err != nil {
 			return nil, nil, err
@@ -211,11 +211,15 @@ func locatePlayRegions(reg *paramRows) ([]paramRow, error) {
 
 // sealSmallBlocks puts the edited BND4 copy of a regulation back into
 // UserData11. feature names the setting in a refusal.
-func sealSmallBlocks(ud11 []byte, reg *ps4Regulation, feature string) ([]byte, error) {
+func sealSmallBlocks(ud11 []byte, reg *openedRegulation, feature string) ([]byte, error) {
 	// A DFLT change needs a full recompression, and it is not proven that the
 	// console accepts that.
 	if reg.dcxFormat == dcxFormatDFLT {
 		return nil, fmt.Errorf("this older regulation compression (%s) is not supported for the %s", dcxFormatDFLT, feature)
+	}
+	// The small blocks save room in PS4 saves. PC saves are recompressed whole.
+	if ud11RegulationOffset(ud11) != ud11UnkSize {
+		return repackRegulation(ud11, reg.blob, reg.bnd4, reg.iv, reg.dcxFormat, 0, 0)
 	}
 	return repackRegulationSmall(ud11, reg.blob, reg.bnd4, reg.iv, reg.dcxFormat)
 }
@@ -268,8 +272,8 @@ func patchOwnColour(ud11 []byte, id string) ([]byte, error) {
 
 // openOwnColour unpacks UserData11 and returns the BND4 offset of the own colour
 // field.
-func openOwnColour(ud11 []byte) (*ps4Regulation, int, error) {
-	reg, err := openPS4Regulation(ud11, "own colour")
+func openOwnColour(ud11 []byte) (*openedRegulation, int, error) {
+	reg, err := openRegulation(ud11)
 	if err != nil {
 		return nil, 0, err
 	}

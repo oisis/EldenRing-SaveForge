@@ -844,6 +844,22 @@ func assertQoLRefused(t *testing.T, ud11 []byte, wantErr string) {
 	}
 }
 
+func TestQualityOfLifeOnPC(t *testing.T) {
+	vanilla := summonUserData11(t, goodQoL.bnd4())
+	patched := assertPCPatchMatchesPS4(t, vanilla, func(ud11 []byte) ([]byte, error) {
+		return PatchQualityOfLife(ud11, allOnChange())
+	})
+	q, err := ReadQualityOfLife(patched)
+	if err != nil {
+		t.Fatalf("ReadQualityOfLife: %v", err)
+	}
+	for _, s := range q.Switches {
+		if s.State != "on" {
+			t.Errorf("%s = %q, want on", s.ID, s.State)
+		}
+	}
+}
+
 func TestQualityOfLifeRefusals(t *testing.T) {
 	const layout = "unexpected type or layout"
 	for _, tc := range []struct {
@@ -883,12 +899,6 @@ func TestQualityOfLifeRefusals(t *testing.T) {
 			assertQoLRefused(t, summonUserData11(t, q.bnd4()), tc.wantErr)
 		})
 	}
-
-	t.Run("PC save", func(t *testing.T) {
-		pc := append(make([]byte, 16), summonUserData11(t, goodQoL.bnd4())...)
-		pc[16], pc[17] = 0x20, 0x47
-		assertQoLRefused(t, pc, "supported on PS4 / PS5 saves only, this is a PC save")
-	})
 
 	for name, off := range map[string]int{
 		"menu": synthMenuRow + 0xC8, "game system": synthSpirit + 0x220, "camera": synthTorrent + 0x14,

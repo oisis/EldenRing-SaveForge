@@ -20,7 +20,6 @@ export function OnlineWorldTab({platform}: OnlineWorldTabProps) {
         useRegulationSettings(platform, GetOnlineWorld, EMPTY_DRAFT);
 
     if (!platform) return message('Load a save file first');
-    if (platform === 'PC') return message('Online world settings are available for PS4 / PS5 saves only.');
     if (error) return message(error);
     if (!saved) return message('Loading regulation data...');
 

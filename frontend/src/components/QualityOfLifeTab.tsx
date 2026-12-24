@@ -42,7 +42,6 @@ export function QualityOfLifeTab({platform}: QualityOfLifeTabProps) {
         useRegulationSettings(platform, GetQualityOfLife, EMPTY_DRAFT);
 
     if (!platform) return message('Load a save file first');
-    if (platform === 'PC') return message('Quality of life settings are available for PS4 / PS5 saves only.');
     if (error) return message(error);
     if (!saved) return message('Loading regulation data...');
 

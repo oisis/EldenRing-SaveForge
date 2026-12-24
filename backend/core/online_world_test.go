@@ -462,17 +462,31 @@ func TestOnlineWorldRefusals(t *testing.T) {
 	}
 }
 
-func TestOnlineWorldRefusesPCAndUnknownSwitch(t *testing.T) {
+func TestOnlineWorldOnPC(t *testing.T) {
 	vanilla := onlineUD11(t, goodOnline().bnd4())
-	pc := append(make([]byte, ud11MD5Size), vanilla...)
-	pc[ud11MD5Size], pc[ud11MD5Size+1] = 0x20, 0x47
+	patched := assertPCPatchMatchesPS4(t, vanilla, func(ud11 []byte) ([]byte, error) {
+		return PatchOnlineWorld(ud11, allOnline(true))
+	})
+	for id, state := range onlineStates(t, patched) {
+		if state != "on" {
+			t.Errorf("%s = %q, want on", id, state)
+		}
+	}
+
+	glow := assertPCPatchMatchesPS4(t, vanilla, func(ud11 []byte) ([]byte, error) {
+		return PatchPlayerColour(ud11, "own", "gold")
+	})
+	assertRole(t, glow, "own", "gold")
+}
+
+func TestOnlineWorldRefusesUnknownSwitch(t *testing.T) {
+	vanilla := onlineUD11(t, goodOnline().bnd4())
 
 	for _, tc := range []struct {
 		name, wantErr string
 		ud11          []byte
 		switches      map[string]bool
 	}{
-		{"PC save", "this is a PC save", pc, allOnline(true)},
 		{"empty UserData11", "too short", nil, allOnline(true)},
 		{"unknown switch", `unknown online world switch "respawn"`, vanilla,
 			map[string]bool{"breaks": true, "respawn": true}},
@@ -488,12 +502,6 @@ func TestOnlineWorldRefusesPCAndUnknownSwitch(t *testing.T) {
 				t.Error("input was modified")
 			}
 		})
-	}
-	if _, err := ReadPlayerColour(pc, "own"); err == nil || !strings.Contains(err.Error(), "this is a PC save") {
-		t.Errorf("own colour on PC = %v", err)
-	}
-	if patched, err := PatchPlayerColour(pc, "own", "gold"); patched != nil || err == nil {
-		t.Errorf("own colour patch on PC = %d bytes, %v", len(patched), err)
 	}
 }
 
