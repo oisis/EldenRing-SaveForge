@@ -382,6 +382,7 @@ War-Dead Catacombs (requires Radahn defeat), 3 DLC catacombs (m61 tiles, `20{col
 | Unlock All added a second copy of The Ring gesture | ✅ fixed, older saves repairable | [spec/08](spec/08-spells-gestures.md) |
 | Chest sync (auto-replenish) switches in Game Items and templates | ✅ added, checked in game on PC | [spec/08](spec/08-spells-gestures.md) |
 | Add Settings showed levels from another save | ✅ fixed, Save button per character | — |
+| Unlock All skipped three ordinary graces marked as boss arenas | ✅ fixed | [spec/47](spec/47-site-of-grace-activation.md) |
 | Set all weapons levels skipped the chest and failed after switching characters | ✅ fixed | — |
 | Super Merchant tab | ⏸ hidden behind `ENABLE_SUPER_MERCHANT` in `PvPTab.tsx` | — |
 | Leyndell graces — Royal Capital and Ashen Capital phases mixed into one list | ✅ fixed | — |

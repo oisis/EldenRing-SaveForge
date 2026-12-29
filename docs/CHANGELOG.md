@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### fix(world): Unlock All includes three more Sites of Grace
+
+Ancestral Woods, Ruin-Strewn Precipice Overlook and Slumbering Wolf's Shack were marked
+as boss arenas by mistake, so Unlock All left them locked while Skip Boss Arenas was on.
+Open World and use Unlock All again to add them.
+
 ## [1.11.0] - 2026-12-30
 
 ### feat(items): change chest sync in SaveForge
