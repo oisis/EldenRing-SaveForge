@@ -322,6 +322,9 @@ func dispatchRepairAction(slot *core.SaveSlot, t RepairApplyTarget) error {
 		if t.SelectedAction == core.RepairActionFixTorrentState {
 			return core.RepairTorrentState(slot)
 		}
+		if t.SelectedAction == core.RepairActionRemoveRingCopy {
+			return core.RepairDuplicateRingGesture(slot)
+		}
 	}
 	return fmt.Errorf("unsupported action %q for domain %q", t.SelectedAction, t.Key.Domain)
 }

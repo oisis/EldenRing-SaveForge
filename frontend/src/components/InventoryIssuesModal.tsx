@@ -52,6 +52,8 @@ function codeLabel(code: string): string {
         case 'duplicate_acquisition_index': return 'Duplicate acquisition index';
         case 'current_aow_missing': return 'Current AoW missing';
         case 'current_aow_shared': return 'Shared current AoW';
+        case 'duplicate_ring_gesture': return 'Duplicate gesture';
+        case 'mounted_aow_record': return 'Mounted AoW listed as free';
         case 'current_aow_non_aow_category': return 'Current AoW category mismatch';
         case 'stats_formula': return 'Level/stat mismatch';
         case 'category_unsupported': return 'Unsupported category';

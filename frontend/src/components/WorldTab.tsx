@@ -34,10 +34,10 @@ const MiniProgress = ({current, total}: {current: number; total: number}) => {
     );
 };
 
-const Chk = ({checked, onChange}: {checked: boolean; onChange: (v: boolean) => void}) => (
+const Chk = ({checked, onChange, disabled}: {checked: boolean; onChange: (v: boolean) => void; disabled?: boolean}) => (
     <div className="relative flex items-center justify-center">
-        <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)}
-            className="peer appearance-none w-3.5 h-3.5 rounded border border-border bg-background checked:bg-primary checked:border-primary transition-all cursor-pointer" />
+        <input type="checkbox" checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)}
+            className={`peer appearance-none w-3.5 h-3.5 rounded border border-border bg-background checked:bg-primary checked:border-primary transition-all ${disabled ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'}`} />
         <svg className="absolute w-2 h-2 text-white pointer-events-none hidden peer-checked:block" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3.5" d="M5 13l4 4L19 7"></path>
         </svg>
@@ -179,7 +179,8 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
     const regions = graces.reduce((acc, g) => { const r = g.region || 'Unknown'; (acc[r] ??= []).push(g); return acc; }, {} as Record<string, db.GraceEntry[]>);
     const handleGraceToggle = async (grace: db.GraceEntry, visited: boolean) => { await runWorldAction('grace_set', 1, () => SetGraceVisited(charIdx, grace.id, visited)); setGraces(prev => prev.map(g => g.id === grace.id ? {...g, visited} : g)); onMutate?.(); };
     const handleUnlockRegionGraces = async (rg: db.GraceEntry[]) => { const targets = rg.filter(g => !g.visited); if (!targets.length) return; await runWorldAction('graces_unlock_region', targets.length, () => Promise.all(targets.map(g => SetGraceVisited(charIdx, g.id, true))).then(() => undefined)); const ids = new Set(rg.map(g => g.id)); setGraces(prev => prev.map(g => ids.has(g.id) ? {...g, visited: true} : g)); onMutate?.(); };
-    const handleUnlockAllGraces = async () => { const u = graces.filter(g => !g.visited && (!skipBossArenas || !g.isBossArena) && (addSettings?.includeAshenCapital || g.region !== 'Leyndell, Ashen Capital')); if (!u.length) return; await runWorldAction('graces_unlock_all', u.length, () => Promise.all(u.map(g => SetGraceVisited(charIdx, g.id, true))).then(() => undefined)); const ids = new Set(u.map(g => g.id)); setGraces(prev => prev.map(g => ids.has(g.id) ? {...g, visited: true} : g)); onMutate?.(); };
+    // Unlocked graces are sent too: the backend adds the grace-list entry that older versions left out.
+    const handleUnlockAllGraces = async () => { const u = graces.filter(g => g.visited || ((!skipBossArenas || !g.isBossArena) && (addSettings?.includeAshenCapital || g.region !== 'Leyndell, Ashen Capital'))); if (!u.length) return; await runWorldAction('graces_unlock_all', u.length, () => Promise.all(u.map(g => SetGraceVisited(charIdx, g.id, true))).then(() => undefined)); const ids = new Set(u.map(g => g.id)); setGraces(prev => prev.map(g => ids.has(g.id) ? {...g, visited: true} : g)); onMutate?.(); };
     const handleLockAllGraces = async () => { const u = graces.filter(g => g.visited); if (!u.length) return; await runWorldAction('graces_lock_all', u.length, () => Promise.all(u.map(g => SetGraceVisited(charIdx, g.id, false))).then(() => undefined)); const ids = new Set(u.map(g => g.id)); setGraces(prev => prev.map(g => ids.has(g.id) ? {...g, visited: false} : g)); onMutate?.(); };
 
     // --- Boss logic ---
@@ -259,7 +260,9 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
     // Unlock All operates on the visible list and additionally skips ban_risk (so even with the toggle on, a single click never adds cut/pre-order content unless the user picks them individually).
     // Lock All sends every known gesture so legacy "even body-type" garbage in the save also gets cleared.
     const visibleGestures = gestures.filter(g => showFlaggedItems || !g.flags?.includes('ban_risk'));
-    const handleUnlockAllGestures = async () => { const l = visibleGestures.filter(g => !g.unlocked && !g.flags?.includes('ban_risk')); if (!l.length) return; await runWorldAction('gestures_unlock_all', l.length, () => BulkSetGesturesUnlocked(charIdx, l.map(g => g.id), true)); const ids = new Set(l.map(g => g.id)); setGesturesList(prev => prev.map(g => ids.has(g.id) ? {...g, unlocked: true} : g)); onMutate?.(); };
+    // The game shows both copies of a gesture that exists twice, so only one may be unlocked.
+    const otherGestureCopyUnlocked = (g: db.GestureEntry) => !g.unlocked && gestures.some(o => o.id === g.otherCopy && o.unlocked);
+    const handleUnlockAllGestures = async () => { const l = visibleGestures.filter(g => !g.unlocked && !g.flags?.includes('ban_risk') && !otherGestureCopyUnlocked(g)); if (!l.length) return; await runWorldAction('gestures_unlock_all', l.length, () => BulkSetGesturesUnlocked(charIdx, l.map(g => g.id), true)); const ids = new Set(l.map(g => g.id)); setGesturesList(prev => prev.map(g => ids.has(g.id) ? {...g, unlocked: true} : g)); onMutate?.(); };
     const handleLockAllGestures = async () => { if (!gestures.length) return; await runWorldAction('gestures_lock_all', gestures.length, () => BulkSetGesturesUnlocked(charIdx, gestures.map(g => g.id), false)); setGesturesList(prev => prev.map(g => ({...g, unlocked: false}))); onMutate?.(); };
     const unlockedGestures = visibleGestures.filter(g => g.unlocked).length;
 
@@ -638,7 +641,7 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
                             })}
                         </div>
                         <p className="text-[10px] text-muted-foreground/60 px-1 pt-1">
-                            Sites of Grace unlocked here will appear on the map and become available for fast travel. Some graces may still play their in-world activation sequence when visited.
+                            Sites of Grace unlocked here will appear on the map and become available for fast travel, with no need to activate them on the first visit. If the game still asks you to touch graces unlocked by an older version, use Unlock All again.
                         </p>
                     </AccordionSection>
 
@@ -904,14 +907,15 @@ export function WorldTab({charIdx, showFlaggedItems, saveLoadKey, saveDataRevisi
                         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-0.5">
                             {visibleGestures.map(g => {
                                 const banRisk = g.flags?.includes('ban_risk');
+                                const hasOtherCopy = otherGestureCopyUnlocked(g);
                                 const riskKey: RiskKey | null = g.flags?.includes('cut_content') ? 'cut_content'
                                     : g.flags?.includes('pre_order') ? 'pre_order'
                                     : g.flags?.includes('dlc_duplicate') ? 'dlc_duplicate'
                                     : banRisk ? 'ban_risk' : null;
                                 return (
-                                    <div key={g.id} className="flex items-center space-x-2 py-0.5 px-1 rounded hover:bg-muted/30">
+                                    <div key={g.id} title={hasOtherCopy ? 'This character already has this gesture.' : undefined} className="flex items-center space-x-2 py-0.5 px-1 rounded hover:bg-muted/30">
                                         <label className="flex items-center space-x-2 flex-1 min-w-0 cursor-pointer">
-                                            <Chk checked={g.unlocked} onChange={v => handleGestureToggle(g, v)} />
+                                            <Chk checked={g.unlocked} disabled={hasOtherCopy} onChange={v => handleGestureToggle(g, v)} />
                                             <span className={`text-[10px] truncate font-semibold ${g.unlocked ? 'text-foreground' : 'text-muted-foreground'}`}>
                                                 {g.name}
                                             </span>

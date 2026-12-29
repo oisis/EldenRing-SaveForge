@@ -109,6 +109,9 @@ type ItemViewModel struct {
 	EquippedByWeapon      uint32   `json:"equippedByWeaponHandle"`
 	EquippedByWeaponName  string   `json:"equippedByWeaponName"`
 	AoWHandleShared       bool     `json:"aowHandleShared"`
+	// ChestSync is the auto-replenish switch: whether the game refills the carried
+	// stack from the chest. Missing for items the game never refills.
+	ChestSync *bool `json:"chestSync,omitempty"`
 	// Container ("inventory_common", "inventory_key" or "storage_common") and
 	// Row, the physical record row inside it, identify one record among several
 	// sharing a handle. "" and -1 when the item has no record of its own.
@@ -286,6 +289,17 @@ func MapParsedSlotToVM(slot *core.SaveSlot) (*CharacterViewModel, error) {
 
 	// Map Storage
 	vm.Storage = mapItems(slot.Storage, "storage_common", core.StorageRecordRows(slot), slot.GaMap, gaItemsByHandle, aowCopiesByHandle)
+
+	// A list that cannot be read leaves the switches out; everything else still loads.
+	if chestSync, err := core.AutoReplenishState(slot); err == nil {
+		for _, items := range [][]ItemViewModel{vm.Inventory, vm.Storage} {
+			for i := range items {
+				if enabled, ok := chestSync(items[i].ID); ok {
+					items[i].ChestSync = &enabled
+				}
+			}
+		}
+	}
 
 	// An attached Ash of War can exist only as a GaItem referenced by its weapon,
 	// without a standalone InventoryItem record. Keep those copies in a distinct

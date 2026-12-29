@@ -9,6 +9,8 @@ import type {PvPOptions} from '../App';
 
 // Feature flag — set to true when Presets feature is ready for release.
 const ENABLE_ADVANCED_PRESETS = false;
+// Feature flag — Super Merchant is complete but hidden until it is needed.
+const ENABLE_SUPER_MERCHANT = false;
 
 type PvPSubTab = 'presets' | 'network' | 'super merchant' | 'player colours' | 'quality of life' | 'online world';
 
@@ -22,7 +24,7 @@ interface PvPTabProps {
 
 export function PvPTab({charIdx, platform, pvpOpts: _pvpOpts, onPvpOptsChange: _onPvpOptsChange, onMutate}: PvPTabProps) {
     const [subTab, setSubTab] = useState<PvPSubTab>('network');
-    const visibleTabs = (['network', 'super merchant', 'player colours', 'quality of life', 'online world', ...(ENABLE_ADVANCED_PRESETS ? ['presets'] : [])] as PvPSubTab[]);
+    const visibleTabs = (['network', ...(ENABLE_SUPER_MERCHANT ? ['super merchant'] : []), 'player colours', 'quality of life', 'online world', ...(ENABLE_ADVANCED_PRESETS ? ['presets'] : [])] as PvPSubTab[]);
     const activeTab: PvPSubTab = visibleTabs.includes(subTab) ? subTab : 'network';
 
     return (
@@ -48,7 +50,7 @@ export function PvPTab({charIdx, platform, pvpOpts: _pvpOpts, onPvpOptsChange: _
                     <NetworkTab platform={platform} />
                 </div>
             )}
-            {activeTab === 'super merchant' && (
+            {activeTab === 'super merchant' && ENABLE_SUPER_MERCHANT && (
                 <SuperMerchantTab platform={platform} />
             )}
             {activeTab === 'player colours' && (

@@ -7,13 +7,13 @@ import (
 )
 
 // SetOwnedWeaponLevels sets every OWNED, editable weapon in the character's
-// Inventory to the given upgrade levels: standard weapons (MaxUpgrade==25)
+// Inventory and Storage to the given upgrade levels: standard weapons (MaxUpgrade==25)
 // to upgrade25, special/somber weapons and somber shields (MaxUpgrade==10)
 // to upgrade10. It is an absolute SET — a weapon's level may go UP or DOWN —
-// and is clamped per item to that item's MaxUpgrade. Storage, Spirit Ashes,
+// and is clamped per item to that item's MaxUpgrade. Spirit Ashes,
 // non-weapons, non-upgradeable weapons and pass-through records are never
-// touched (editor.SetOwnedWeaponLevels walks InventoryItems only and filters
-// on IsWeapon + exact MaxUpgrade).
+// touched (editor.SetOwnedWeaponLevels filters on IsWeapon + exact
+// MaxUpgrade).
 //
 // The whole batch is atomic: it runs through the standard, safe workspace
 // path (StartInventoryEditSession → editor.SetOwnedWeaponLevels →

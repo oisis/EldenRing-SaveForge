@@ -1899,7 +1899,12 @@ What a template can carry:
 - `sections.quickSlots` holds 10 Quick Items, 6 Pouch slots and 2 Wondrous
   Physick tears. A list position is a slot number, `baseItemID: 0` clears a slot
   and a missing list leaves the target's slots alone.
-- Equipment, items, layouts, spells and quick slots can share one template.
+- `sections.chestSync` holds the auto-replenish switches as two lists, `enabled`
+  and `disabled`, of full item IDs (see spec/08 §4). It is applied after the
+  items, only to items the character holds or already has a switch for. The rest
+  is reported once with `chest_sync_skipped`.
+- Equipment, items, layouts, spells, quick slots and chest sync can share one
+  template.
 
 What a direct apply does:
 

@@ -24,19 +24,11 @@ import {TemplatesShellModal} from './components/templates/TemplatesShellModal';
 import {db} from '../wailsjs/go/models';
 import { scanRepairIssuesLoaded, shouldAutoOpenOnLoad, type RepairIssueReport } from './lib/repairIssues';
 import { capacityColor } from './lib/capacityColor';
+import { DEFAULT_ADD_SETTINGS, addSettingsKey, detectAddSettings, loadSavedAddSettings, sameAddSettings, storeSavedAddSettings, type AddSettings } from './lib/addSettings';
 
 type Theme = 'light' | 'dark' | 'golden';
 
-export type AddSettings = {
-    upgrade25: number;
-    upgrade10: number;
-    infuseOffset: number;
-    upgradeAsh: number;
-    talismansHighestOnly: boolean;
-    includeAshenCapital: boolean;
-};
-
-const DEFAULT_ADD_SETTINGS: AddSettings = { upgrade25: 0, upgrade10: 0, infuseOffset: 0, upgradeAsh: 0, talismansHighestOnly: false, includeAshenCapital: false };
+export type { AddSettings };
 
 export interface PvPOptions {
     matchmakingRegions: boolean;
@@ -87,12 +79,11 @@ function App() {
     const [cloneModal, setCloneModal] = useState<{srcIdx: number} | null>(null);
     const [deleteModal, setDeleteModal] = useState<{idx: number} | null>(null);
     const [cleaningSlot, setCleaningSlot] = useState<number | null>(null);
-    const [charAddSettings, setCharAddSettings] = useState<Record<number, AddSettings>>(() => {
-        try {
-            const saved = localStorage.getItem('setting:charAddSettings');
-            return saved ? JSON.parse(saved) : {};
-        } catch { return {}; }
-    });
+    // Add Settings of a character: what the user changed since the save was opened,
+    // else what they saved for this character, else the levels it already owns.
+    const [editedAddSettings, setEditedAddSettings] = useState<Record<string, AddSettings>>({});
+    const [savedAddSettings, setSavedAddSettings] = useState<Record<string, AddSettings>>(loadSavedAddSettings);
+    const [detectedAddSettings, setDetectedAddSettings] = useState<AddSettings>(DEFAULT_ADD_SETTINGS);
     const [columnVisibility, setColumnVisibility] = useState(() => {
         try {
             const saved = localStorage.getItem('setting:columnVisibility');
@@ -205,7 +196,6 @@ function App() {
     // on every toggle. A sync failure must never break the UI.
     useEffect(() => { SetDiagnosticDebugMode(debugMode).catch(() => {}); }, [debugMode]);
     useEffect(() => { localStorage.setItem('selectedDeployTarget', selectedDeployTarget); }, [selectedDeployTarget]);
-    useEffect(() => { localStorage.setItem('setting:charAddSettings', JSON.stringify(charAddSettings)); }, [charAddSettings]);
 
     useEffect(() => {
         return EventsOn('app:log', (level: string, msg: string) => {
@@ -220,25 +210,14 @@ function App() {
 
     useEffect(() => {
         if (!platform) return;
-        if (charAddSettings[selectedChar] !== undefined) return;
+        let stale = false;
+        setDetectedAddSettings(DEFAULT_ADD_SETTINGS);
         GetCharacter(selectedChar).then(char => {
-            if (!char) return;
-            const all = [...(char.inventory || []), ...(char.storage || [])];
-            const maxOf = (pred: (i: any) => boolean) =>
-                all.filter(pred).reduce((m, i) => Math.max(m, i.currentUpgrade ?? 0), 0);
-            setCharAddSettings(prev => ({
-                ...prev,
-                [selectedChar]: {
-                    upgrade25: maxOf(i => i.maxUpgrade === 25),
-                    upgrade10: maxOf(i => i.maxUpgrade === 10 && i.category === 'Weapon'),
-                    infuseOffset: 0,
-                    upgradeAsh: maxOf(i => i.subCategory === 'ashes'),
-                    talismansHighestOnly: false,
-                    includeAshenCapital: false,
-                },
-            }));
+            if (!char || stale) return;
+            setDetectedAddSettings(detectAddSettings([...(char.inventory || []), ...(char.storage || [])]));
         }).catch(() => {});
-    }, [selectedChar, platform]);
+        return () => { stale = true; };
+    }, [selectedChar, platform, saveLoadKey]);
 
     useEffect(() => {
         if (!platform) return;
@@ -285,6 +264,7 @@ function App() {
     // Close save drops the file.
     const finalizeLoadedSaveWithIntegrityCheck = useCallback(async (plat: string) => {
         setIntegrityError(null);
+        setEditedAddSettings({});
         let report: main.SaveInventoryIntegrityReport;
         try {
             report = await GetSaveInventoryIntegrityReport();
@@ -454,6 +434,24 @@ function App() {
         return states || [];
     };
 
+    const selectedCharName = slotStates[selectedChar]?.name ?? '';
+    const addSettingsId = addSettingsKey(selectedChar, selectedCharName);
+    const savedForCharacter = savedAddSettings[addSettingsId];
+    const addSettings = editedAddSettings[addSettingsId] ?? savedForCharacter ?? detectedAddSettings;
+    const addSettingsSaved = savedForCharacter !== undefined && sameAddSettings(addSettings, savedForCharacter);
+
+    const handleSaveAddSettings = () => {
+        const next = { ...savedAddSettings, [addSettingsId]: addSettings };
+        try {
+            storeSavedAddSettings(next);
+        } catch (err) {
+            toast.error('Saving Add Settings failed: ' + String(err));
+            return;
+        }
+        setSavedAddSettings(next);
+        toast.success(`Add Settings saved for ${selectedCharName || 'this character'}`);
+    };
+
     const toggleSlot = async (idx: number) => {
         await SetSlotActivity(idx, !activeSlots[idx]);
         refreshSlots();
@@ -558,11 +556,11 @@ function App() {
                                                 </div>
                                                 <div className="flex items-center gap-0.5 flex-shrink-0 ml-1">
                                                     <button onClick={(e) => { e.stopPropagation(); setCloneModal({srcIdx: idx}); }} title="Clone character"
-                                                        className="p-1 rounded-md opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-primary hover:bg-primary/10">
+                                                        className="p-1 rounded-md transition-colors text-muted-foreground hover:text-primary hover:bg-primary/10">
                                                         <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
                                                     </button>
                                                     <button onClick={(e) => { e.stopPropagation(); setDeleteModal({idx}); }} title="Delete character"
-                                                        className="p-1 rounded-md opacity-0 group-hover:opacity-100 transition-opacity text-muted-foreground hover:text-red-500 hover:bg-red-500/10">
+                                                        className="p-1 rounded-md transition-colors text-muted-foreground hover:text-red-500 hover:bg-red-500/10">
                                                         <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                                                     </button>
                                                     <button onClick={(e) => { e.stopPropagation(); toggleSlot(idx); }}
@@ -778,7 +776,7 @@ function App() {
                                 })()}
                                 <div className={['inventory', 'advanced'].includes(activeTab) ? 'flex-1 flex flex-col min-h-0 overflow-hidden' : 'flex-1 overflow-y-auto custom-scrollbar'}>
                                 <div className={activeTab !== 'character' ? 'hidden' : undefined}>
-                                    <CharacterTab charIndex={selectedChar} saveLoadKey={saveLoadKey} onNameChange={refreshSlots} onMutate={() => { refreshUndoDepth(); setEquipmentRevision(value => value + 1); setInventoryVersion(v => v + 1); }} refreshKey={inventoryVersion} addSettings={charAddSettings[selectedChar] ?? DEFAULT_ADD_SETTINGS} onAddSettingsChange={(s) => setCharAddSettings(prev => ({...prev, [selectedChar]: s}))} infuseTypes={infuseTypes} />
+                                    <CharacterTab charIndex={selectedChar} saveLoadKey={saveLoadKey} onNameChange={refreshSlots} onMutate={() => { refreshUndoDepth(); setEquipmentRevision(value => value + 1); setInventoryVersion(v => v + 1); }} refreshKey={inventoryVersion} addSettings={addSettings} onAddSettingsChange={(s) => setEditedAddSettings(prev => ({...prev, [addSettingsId]: s}))} addSettingsSaved={addSettingsSaved} onAddSettingsSave={handleSaveAddSettings} infuseTypes={infuseTypes} />
                                 </div>
                                 {activeTab === 'inventory' && (
                                     <div className="flex-1 flex flex-col min-h-0">
@@ -830,7 +828,7 @@ function App() {
                                         </div>
 
                                         {invView === 'inventory' ? (
-                                            <InventoryTab charIndex={selectedChar} saveLoadKey={saveLoadKey} templateApplyRevision={templateApplyRevision} inventoryVersion={inventoryVersion} columnVisibility={columnVisibility} showFlaggedItems={showFlaggedItems} category={category} setCategory={setCategory} onMutate={() => { setInventoryVersion(v => v + 1); refreshUndoDepth(); }} showOnlyFavorites={showOnlyFavorites} onToggleFavorites={() => setShowOnlyFavorites(v => !v)} />
+                                            <InventoryTab charIndex={selectedChar} saveLoadKey={saveLoadKey} templateApplyRevision={templateApplyRevision} inventoryVersion={inventoryVersion} columnVisibility={columnVisibility} showFlaggedItems={showFlaggedItems} category={category} setCategory={setCategory} onMutate={() => { setInventoryVersion(v => v + 1); refreshUndoDepth(); }} onChestSyncChange={refreshUndoDepth} showOnlyFavorites={showOnlyFavorites} onToggleFavorites={() => setShowOnlyFavorites(v => !v)} />
                                         ) : invView === 'database' ? (
                                             <DatabaseTab
                                                 columnVisibility={columnVisibility}
@@ -838,7 +836,7 @@ function App() {
                                                 charIndex={selectedChar}
                                                 inventoryVersion={inventoryVersion}
                                                 onItemsAdded={() => setInventoryVersion(v => v + 1)}
-                                                addSettings={charAddSettings[selectedChar] ?? DEFAULT_ADD_SETTINGS}
+                                                addSettings={addSettings}
                                                 showFlaggedItems={showFlaggedItems}
                                                 category={category}
                                                 setCategory={setCategory}
@@ -860,7 +858,7 @@ function App() {
                                         )}
                                     </div>
                                 )}
-                                {activeTab === 'world' && <WorldTab charIdx={selectedChar} platform={platform} showFlaggedItems={showFlaggedItems} saveLoadKey={saveLoadKey} saveDataRevision={saveDataRevision} onMutate={() => { refreshUndoDepth(); setInventoryVersion(v => v + 1); }} addSettings={charAddSettings[selectedChar] ?? DEFAULT_ADD_SETTINGS} />}
+                                {activeTab === 'world' && <WorldTab charIdx={selectedChar} platform={platform} showFlaggedItems={showFlaggedItems} saveLoadKey={saveLoadKey} saveDataRevision={saveDataRevision} onMutate={() => { refreshUndoDepth(); setInventoryVersion(v => v + 1); }} addSettings={addSettings} />}
                                 {activeTab === 'advanced' && <PvPTab key={saveLoadKey} charIdx={selectedChar} platform={platform} pvpOpts={pvpOpts} onPvpOptsChange={setPvpOpts} onMutate={handlePvPMutate} />}
                                 </div>
                             </div>

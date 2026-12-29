@@ -2338,6 +2338,7 @@ export namespace db {
 	    category: string;
 	    unlocked: boolean;
 	    flags: string[];
+	    otherCopy: number;
 
 	    static createFrom(source: any = {}) {
 	        return new GestureEntry(source);
@@ -2350,6 +2351,7 @@ export namespace db {
 	        this.category = source["category"];
 	        this.unlocked = source["unlocked"];
 	        this.flags = source["flags"];
+	        this.otherCopy = source["otherCopy"];
 	    }
 	}
 	export class GraceEntry {
@@ -3102,6 +3104,8 @@ export namespace templates {
 	    inventoryLayoutCount?: number;
 	    storageLayoutCount?: number;
 	    quickSlotsCount?: number;
+	    chestSyncEnabled?: number;
+	    chestSyncDisabled?: number;
 
 	    static createFrom(source: any = {}) {
 	        return new ImportPreviewSummary(source);
@@ -3128,6 +3132,8 @@ export namespace templates {
 	        this.inventoryLayoutCount = source["inventoryLayoutCount"];
 	        this.storageLayoutCount = source["storageLayoutCount"];
 	        this.quickSlotsCount = source["quickSlotsCount"];
+	        this.chestSyncEnabled = source["chestSyncEnabled"];
+	        this.chestSyncDisabled = source["chestSyncDisabled"];
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3453,6 +3459,7 @@ export namespace vm {
 	    equippedByWeaponHandle: number;
 	    equippedByWeaponName: string;
 	    aowHandleShared: boolean;
+	    chestSync?: boolean;
 	    container: string;
 	    row: number;
 
@@ -3491,6 +3498,7 @@ export namespace vm {
 	        this.equippedByWeaponHandle = source["equippedByWeaponHandle"];
 	        this.equippedByWeaponName = source["equippedByWeaponName"];
 	        this.aowHandleShared = source["aowHandleShared"];
+	        this.chestSync = source["chestSync"];
 	        this.container = source["container"];
 	        this.row = source["row"];
 	    }

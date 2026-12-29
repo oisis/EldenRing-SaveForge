@@ -21,6 +21,8 @@ interface Props {
     saveLoadKey?: number;
     addSettings: AddSettings;
     onAddSettingsChange: (s: AddSettings) => void;
+    addSettingsSaved?: boolean;
+    onAddSettingsSave?: () => void;
     infuseTypes: db.InfuseType[];
 }
 
@@ -35,7 +37,7 @@ const ATTRIBUTES = [
     { id: 'arcane', label: 'Arcane', abbr: 'Arc' },
 ];
 
-export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, saveLoadKey, addSettings, onAddSettingsChange, infuseTypes}: Props) {
+export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, saveLoadKey, addSettings, onAddSettingsChange, addSettingsSaved = false, onAddSettingsSave, infuseTypes}: Props) {
     const safetyMode = useSafetyMode();
     const [char, setChar] = useState<vm.CharacterViewModel | null>(null);
     const [loading, setLoading] = useState(false);
@@ -156,6 +158,29 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, sav
         }
     };
 
+    const applyWeaponLevels = async () => {
+        const changed = await SetOwnedWeaponLevels(charIndex, addSettings.upgrade25, addSettings.upgrade10);
+        toast.success(changed === 0
+            ? 'All owned weapons already match these levels'
+            : `Set ${changed} owned weapon${changed === 1 ? '' : 's'} to +${addSettings.upgrade25} / +${addSettings.upgrade10}`);
+        setApplyOwnedWeaponLevels(false);
+    };
+
+    // Save sits next to the weapon checkbox, so it carries out a ticked one too.
+    const handleSaveAddSettings = async () => {
+        onAddSettingsSave?.();
+        if (!applyOwnedWeaponLevels) return;
+        setApplyingChanges(true);
+        try {
+            await applyWeaponLevels();
+            onMutate();
+        } catch (err) {
+            toast.error('Set all weapons levels failed: ' + err);
+        } finally {
+            setApplyingChanges(false);
+        }
+    };
+
     const handleSave = async () => {
         if (!char || (!characterDirty && !applyOwnedWeaponLevels)) return;
         setApplyingChanges(true);
@@ -163,11 +188,7 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, sav
             // Apply the optional weapon batch first: a batch failure leaves the
             // separately staged character fields untouched and retryable.
             if (applyOwnedWeaponLevels) {
-                const changed = await SetOwnedWeaponLevels(charIndex, addSettings.upgrade25, addSettings.upgrade10);
-                toast.success(changed === 0
-                    ? 'All owned weapons already match these levels'
-                    : `Set ${changed} owned weapon${changed === 1 ? '' : 's'} to +${addSettings.upgrade25} / +${addSettings.upgrade10}`);
-                setApplyOwnedWeaponLevels(false);
+                await applyWeaponLevels();
             }
             if (characterDirty) {
                 await saveEditedFields(char);
@@ -429,8 +450,8 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, sav
                                     style={{background: 'hsl(var(--border))'}} />
                                 <span className="text-[10px] font-mono font-bold text-primary w-5 text-right">+{addSettings.upgradeAsh}</span>
                             </div>
-                            <div className="flex items-center gap-8 md:col-span-2 pt-1 border-t border-border/30">
-                                <label title={`Standard +${addSettings.upgrade25} · Special +${addSettings.upgrade10} · Inventory only`} className="flex items-center gap-2 cursor-pointer">
+                            <div className="flex flex-wrap items-center gap-x-8 gap-y-3 md:col-span-2 pt-3 border-t border-border/30">
+                                <label title={`Standard +${addSettings.upgrade25} · Special +${addSettings.upgrade10} · Inventory and Storage`} className="flex items-center gap-2 cursor-pointer">
                                     <input type="checkbox" checked={applyOwnedWeaponLevels} onChange={e => setApplyOwnedWeaponLevels(e.target.checked)}
                                         className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary/20" />
                                     <span className="text-[11px] font-normal uppercase tracking-widest text-foreground">Set all weapons levels</span>
@@ -445,6 +466,13 @@ export function CharacterTab({charIndex, onNameChange, onMutate, refreshKey, sav
                                         className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary/20" />
                                     <span className="text-[11px] font-normal uppercase tracking-widest text-foreground">SoG: Leyndell, Ashen Capital</span>
                                 </label>
+                                {onAddSettingsSave && (
+                                    <button onClick={handleSaveAddSettings} disabled={addSettingsSaved && !applyOwnedWeaponLevels || applyingChanges}
+                                        title="Remember these settings for this character. They are used again whenever you open a save with it. A ticked Set all weapons levels is applied as well."
+                                        className="ml-auto bg-primary text-primary-foreground hover:brightness-110 transition-all font-black px-4 py-1.5 rounded-md text-[10px] uppercase tracking-widest disabled:cursor-not-allowed disabled:opacity-50">
+                                        {addSettingsSaved && !applyOwnedWeaponLevels ? 'Saved' : 'Save'}
+                                    </button>
+                                )}
                             </div>
                         </div>
                     );

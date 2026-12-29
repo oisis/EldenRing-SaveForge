@@ -662,6 +662,10 @@ export function SetCharacterGender(arg1, arg2) {
   return window['go']['main']['App']['SetCharacterGender'](arg1, arg2);
 }
 
+export function SetChestSync(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetChestSync'](arg1, arg2, arg3);
+}
+
 export function SetColosseumUnlocked(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetColosseumUnlocked'](arg1, arg2, arg3);
 }

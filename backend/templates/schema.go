@@ -131,6 +131,7 @@ type TemplateSections struct {
 	InventoryLayout    *InventoryLayoutSection    `json:"inventoryLayout,omitempty" yaml:"inventoryLayout,omitempty"`
 	StorageLayout      *StorageLayoutSection      `json:"storageLayout,omitempty" yaml:"storageLayout,omitempty"`
 	QuickSlots         *QuickSlotsSection         `json:"quickSlots,omitempty" yaml:"quickSlots,omitempty"`
+	ChestSync          *ChestSyncSection          `json:"chestSync,omitempty" yaml:"chestSync,omitempty"`
 }
 
 // InventoryWorkspaceSection is the v1 payload — items from the
@@ -297,6 +298,7 @@ type TemplateSelection struct {
 	InventoryLayout    *SectionSelection `json:"inventoryLayout,omitempty" yaml:"inventoryLayout,omitempty"`
 	StorageLayout      *SectionSelection `json:"storageLayout,omitempty" yaml:"storageLayout,omitempty"`
 	QuickSlots         *SectionSelection `json:"quickSlots,omitempty" yaml:"quickSlots,omitempty"`
+	ChestSync          *SectionSelection `json:"chestSync,omitempty" yaml:"chestSync,omitempty"`
 }
 
 // SectionSelection is a per-section toggle that accepts either a
@@ -356,7 +358,8 @@ func (t *TemplateSelection) HasAnySelected() bool {
 		t.Items.HasAny() ||
 		t.InventoryLayout.HasAny() ||
 		t.StorageLayout.HasAny() ||
-		t.QuickSlots.HasAny()
+		t.QuickSlots.HasAny() ||
+		t.ChestSync.HasAny()
 }
 
 // UnmarshalJSON accepts either a JSON boolean (shortcut) or a JSON
@@ -568,6 +571,9 @@ func validateBuildTemplateV2(tpl *BuildTemplate) error {
 	if err := validateBooleanOnlySelection("selection.quickSlots", tpl.Selection.QuickSlots); err != nil {
 		return err
 	}
+	if err := validateBooleanOnlySelection("selection.chestSync", tpl.Selection.ChestSync); err != nil {
+		return err
+	}
 
 	if tpl.Selection.Profile.HasAny() && tpl.Sections.Profile == nil {
 		return fmt.Errorf("ValidateBuildTemplate: selection.profile is selected but sections.profile is missing")
@@ -595,6 +601,9 @@ func validateBuildTemplateV2(tpl *BuildTemplate) error {
 	}
 	if tpl.Selection.QuickSlots.HasAny() && tpl.Sections.QuickSlots == nil {
 		return fmt.Errorf("ValidateBuildTemplate: selection.quickSlots is selected but sections.quickSlots is missing")
+	}
+	if tpl.Selection.ChestSync.HasAny() && tpl.Sections.ChestSync == nil {
+		return fmt.Errorf("ValidateBuildTemplate: selection.chestSync is selected but sections.chestSync is missing")
 	}
 
 	if tpl.Sections.Profile != nil {
@@ -642,6 +651,11 @@ func validateBuildTemplateV2(tpl *BuildTemplate) error {
 	}
 	if tpl.Sections.QuickSlots != nil {
 		if err := validateQuickSlotsSection(tpl.Sections.QuickSlots); err != nil {
+			return err
+		}
+	}
+	if tpl.Sections.ChestSync != nil {
+		if err := validateChestSyncSection(tpl.Sections.ChestSync); err != nil {
 			return err
 		}
 	}

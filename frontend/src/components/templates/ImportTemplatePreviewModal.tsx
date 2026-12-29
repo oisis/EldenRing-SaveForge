@@ -67,6 +67,7 @@ const V2_APPLY_SUPPORTED_SECTIONS = [
     'inventoryLayout',
     'storageLayout',
     'quickSlots',
+    'chestSync',
 ];
 const LAYOUT_SECTIONS = ['inventoryLayout', 'storageLayout'];
 
@@ -267,6 +268,14 @@ export function ImportTemplatePreviewModal({
                                 <div data-testid="import-preview-quick-slots">
                                     Quick items, pouch and Physick:{' '}
                                     <span className="font-bold">{summary?.quickSlotsCount} filled</span>
+                                </div>
+                            )}
+                            {(summary?.chestSyncEnabled ?? 0) + (summary?.chestSyncDisabled ?? 0) > 0 && (
+                                <div data-testid="import-preview-chest-sync">
+                                    Chest sync:{' '}
+                                    <span className="font-bold">
+                                        {summary?.chestSyncEnabled ?? 0} on, {summary?.chestSyncDisabled ?? 0} off
+                                    </span>
                                 </div>
                             )}
                             {showItemsBlock && (

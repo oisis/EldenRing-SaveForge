@@ -14,7 +14,8 @@ To define unambiguously what the editor **actually** does on Site of Grace activ
 - which bit is set for the grace itself,
 - which door flag for a dungeon (Cat/HG),
 - which companion flags are set (SET-only) and why they are not cleared,
-- what the editor does **not** touch (`LastRestedGrace`, MapFlags, BonfireId),
+- which entry of the game's grace list goes with the flag,
+- what the editor does **not** touch (`LastRestedGrace`, MapFlags),
 - what the status of the "Sites of Grace" module in PvP prep is,
 - where the implementation ends and `needs verification` begins.
 
@@ -33,7 +34,7 @@ It does not duplicate the event flag helper API (see [15-event-flags.md](15-even
 | Tier risk gate `bulk_grace_unlock` | ✅ Tier 1 (`RiskActionButton`) |
 | Companion flag policy SET-only | ✅ enforced in `app_world.go:73-81`, covered by a test (`tests/grace_companion_flags_test.go`) |
 | PvP preset module `SitesOfGrace` | ❌ placeholder — returns the warning "planned but not enabled in this version" (`app_pvp.go:108-110`) |
-| In-world activation sequence (cutscene/animation) | ⚠️ `needs verification` per-category (Church of Elleh overworld — tested, other categories — not) |
+| Grace list entry (no "touch grace" prompt on the first visit) | ✅ `backend/core/grace_records.go`, checked in game (§7) |
 
 ## 3. Source of truth in code
 
@@ -55,7 +56,7 @@ It does not duplicate the event flag helper API (see [15-event-flags.md](15-even
 
 ## 4. Mental model
 
-Grace activation in SaveForge is a single bit in the `EventFlags` bitfield, optionally with a small fan-out:
+Grace activation in SaveForge is a bit in the `EventFlags` bitfield plus an entry in the game's grace list, optionally with a small fan-out:
 
 ```
 SetGraceVisited(slot, graceID, visited)
@@ -63,10 +64,13 @@ SetGraceVisited(slot, graceID, visited)
   ├─ SetEventFlag(flags, graceID, visited)  ← grace bit (71xxx–76xxx)
   ├─ if DoorFlag != 0:
   │     SetEventFlag(flags, DoorFlag, visited)   ← dungeon door (Cat/HG)
+  ├─ core.SetGraceRecord(slot, bonfireID, visited)  ← grace list in NetMan (§6.3)
   └─ if visited == true:
         for each f in CompanionEventFlagsForGrace(graceID):
           SetEventFlag(flags, f, true)       ← SET-only; no clear path
 ```
+
+When the grace is already unlocked, only the list entry is written. No flag changes, so repeating Unlock All does not reopen doors or set companion flags again.
 
 The grace bit + the optional `DoorFlag` are a **fully symmetric** SET/CLEAR pair. Companion flags are **asymmetric** — see §8.
 
@@ -118,9 +122,27 @@ It applies only to entries `DungeonType == "catacomb"` or `"hero_grave"` — see
 
 `needs verification`: whether the game actually **closes** the dungeon door when the DoorFlag is cleared at `visited=false` **has not been verified in-game**. The mechanic is based on the assumption that `DoorFlag` is a two-way trigger (open if SET, closed if CLEAR) — in the game it may be one-way (open trigger, but CLEAR has no effect).
 
-### 6.3 BonfireId — a separate namespace
+### 6.3 BonfireId and the grace list
 
-The game also uses a **second** ID namespace for graces — `BonfireId`, a 10-digit format (e.g., `1042362950` = Church of Elleh). It is stored as a single scalar `LastRestedGrace` in `PreEventFlagsScalars` (see [14-game-state.md](14-game-state.md)) and managed **only by the game** — the editor does not set it. SaveForge **does not maintain** an `EventFlag ID → BonfireId` mapping.
+The game also uses a **second** ID namespace for graces, `BonfireId` (`bonfireEntityId` in `BonfireWarpParam`), a 10-digit number such as `1042361950` for Church of Elleh. `backend/db/data/grace_bonfire_ids.go` maps all 419 event flags to it, one unique ID each.
+
+It is stored in two places:
+
+- `LastRestedGrace` in `PreEventFlagsScalars` (see [14-game-state.md](14-game-state.md)) holds BonfireId + 1000. The game manages it and the editor does not set it.
+- The grace list in the `NetMan` section holds one entry for every grace the character has been near.
+
+`NetMan` is a `u32` followed by a chain of chunks: `type u16, flags u16, size u32, data`. A chunk of type `0xFFFF` and size 0 closes each chain, and the rest of the block is zeros. Chunk 8 is the grace list: a 12-byte header, then a nested chain of entries of type 0 and size 12.
+
+| Offset in the entry | Type | Meaning |
+|---|---|---|
+| 0x00 | u32 | BonfireId |
+| 0x04 | u32 | 10 = activated, 0 = seen but not activated |
+| 0x08 | u8 | 0 |
+| 0x09 | u8 | 0 or 1, unknown; the game recalculates it on save |
+| 0x0A | u8 | 1 = activated |
+| 0x0B | u8 | 0xFF |
+
+On load the game brings existing entries in line with the event flags. A flag without an entry is treated as a grace that nobody has touched: the map marker and fast travel work, but the first visit shows "Touch grace". This is why the editor writes the entry together with the flag. The layout and the flag match were the same in 81 character slots from PC and PS4 saves.
 
 ## 7. Visited / activated semantics
 
@@ -130,10 +152,10 @@ The game also uses a **second** ID namespace for graces — `BonfireId`, a 10-di
 | **Map marker** | Derived by the UI/EMEVD from the grace bit | ✅ (side effect of SETting the bit) |
 | **Fast-travel entry** | same | ✅ (side effect of SETting the bit) |
 | **`LastRestedGrace` BonfireId** | The game on a physical touch / rest | ❌ the editor does not touch it — see §13 |
-| **In-world activation sequence** (animation, NPC cutscene) | EMEVD on area load (most categories); may require additional area-load flags (e.g., 69300, 78101) | ❌ the editor does not set it |
+| **"Touch grace" on the first visit** | The game, when the grace list has no activated entry | ✅ `core.SetGraceRecord` adds or activates the entry (§6.3) |
 | **MapFlags (62xxx/82xxx)** | Map reveal — a separate layer | ❌ — see [27-map-reveal.md](27-map-reveal.md) |
 
-`needs verification`: the assumption "EMEVD derives the in-world state from the grace bit on area load" is verified **only for Church of Elleh (76100, overworld)** in a historical save diff (2026-05-09 — see `docs/CHANGELOG.md`). Other categories (legacy dungeons, catacombs, DLC) — were not verified individually.
+Checked in game on 2026-12-29 (PC, offline). Before the change, seven graces from the list without an entry showed "Touch grace" on the first visit. With the entry, ten visits in two characters showed "Rest at site of grace", and resting at Highroad Cross opened the grace menu at once. A grace locked in the editor showed "Touch grace" again. Not checked: a console, and each of the 419 graces one by one.
 
 ## 8. Grace companion flags
 
@@ -231,14 +253,12 @@ From `frontend/src/components/WorldTab.tsx`:
 |---|---|---|
 | `handleGraceToggle(grace, visited)` | `SetGraceVisited` per-grace | no modal (single toggle) |
 | `handleUnlockRegionGraces(rg)` | `SetGraceVisited(true)` per region grace (Promise.all) | no modal (bulk per region) |
-| `handleUnlockAllGraces()` | `SetGraceVisited(true)` on all inactive (filter: skipBossArenas + Ashen Capital opt-in) (Promise.all) | **Tier 1** `RiskActionButton riskKey="bulk_grace_unlock"` |
+| `handleUnlockAllGraces()` | `SetGraceVisited(true)` on all inactive (filter: skipBossArenas + Ashen Capital opt-in) and on all active ones, to add missing list entries (Promise.all) | **Tier 1** `RiskActionButton riskKey="bulk_grace_unlock"` |
 | `handleLockAllGraces()` | `SetGraceVisited(false)` on all active (Promise.all) | no modal |
 
 UI note in `WorldTab.tsx:406`:
 
-> Sites of Grace unlocked here will appear on the map and become available for fast travel. Some graces may still play their in-world activation sequence when visited.
-
-This note deliberately does not promise a full visual activation.
+> Sites of Grace unlocked here will appear on the map and become available for fast travel, with no need to activate them on the first visit. If the game still asks you to touch graces unlocked by an older version, use Unlock All again.
 
 `needs verification`: the bulk handlers call `SetGraceVisited` in `Promise.all` — each call is a **separate** `pushUndo`. A sequence of N calls creates N undo snapshots, not 1 bulk snapshot. Test coverage: no isolated test "Promise.all bulk SetGraceVisited — undo stack size N".
 
@@ -304,7 +324,7 @@ Conversely: `RevealAllMap` / `revealBaseMap` / `revealDLCMap` (see 27) **do not 
 
 Reason: `LastRestedGrace` is a BonfireId (a separate namespace — §6.3), managed at runtime by the game on a physical touch / teleport. Setting this field with the editor is not needed; the game will overwrite it on the first arrival.
 
-The second occurrence of BonfireId — in the NetworkManager section (`slot.Data[≈0x1F636A]` in a test slot, ~1300 B past the end of EventFlags) — is also **untouched** by the editor. An empirical observation from the save diff 2026-05-09. `needs verification` as to the exact offset in other slots / versions.
+The second place with BonfireIds is the grace list in the NetManager section, which the editor keeps in step with the event flags (§6.3).
 
 `SetGraceVisited` also does not affect: `TotalDeathsCount`, `InGameCountdownTimer`, the NG+ state ([14-game-state.md](14-game-state.md)).
 
@@ -312,13 +332,14 @@ The second occurrence of BonfireId — in the NetworkManager section (`slot.Data
 
 ### 15.1 Atomicity
 
-`SetGraceVisited` has **3 mutations** in a single call (at `visited=true` with DoorFlag + companion flags):
+`SetGraceVisited` has **4 mutations** in a single call (at `visited=true` with DoorFlag + companion flags):
 
 1. the grace bit (`SetEventFlag(graceID, true)`),
-2. optionally the door bit (`SetEventFlag(DoorFlag, true)`),
-3. optionally N companion bits (`SetEventFlag(companions[i], true)`).
+2. the grace list entry (`core.SetGraceRecord`),
+3. optionally the door bit (`SetEventFlag(DoorFlag, true)`),
+4. optionally N companion bits (`SetEventFlag(companions[i], true)`).
 
-There is no per-flag rollback. If step 1 succeeds and step 2 returns an error, the error is propagated to the caller but **step 1 stays** (the grace bit is already set). Step 3 (companion flags) uses `fmt.Printf` instead of error propagation — errors are **logged, not returned**.
+There is no per-flag rollback. If step 1 succeeds and step 3 returns an error, the error is propagated to the caller but **steps 1 and 2 stay**. Steps 2 and 4 use `fmt.Printf` instead of error propagation — errors are **logged, not returned**.
 
 ### 15.2 Snapshot undo (save-level)
 
@@ -328,7 +349,7 @@ The bulk handler from the UI (`handleUnlockAllGraces`) does N×`SetGraceVisited`
 
 ### 15.3 No idempotency check
 
-`SetGraceVisited(graceID, true)` on an already-SET bit will again pass through `pushUndo` + `SetEventFlag` + companion fan-out. Idempotent in terms of result (the bit stays `=1`), but **not a no-op** in terms of cost (snapshot, mutations).
+`SetGraceVisited(graceID, true)` on an already-SET bit passes through `pushUndo` and writes only the grace list entry (§6.3). The flags are not touched. A second repeat changes nothing.
 
 ### 15.4 Companion flags rollback asymmetry
 
@@ -378,9 +399,9 @@ Bulk Unlock All — N×`SetGraceVisited` via `Promise.all`. If, e.g., 200/419 ca
 
 `opts.SitesOfGrace=true` in `ApplyPvPPreparation` will not set graces. User-facing effect: a warning in the return value, but no fail-loud (no error). It is possible that a PvP user assumes the module does an unlock — see [48-pvp-ready-modular-presets.md](48-pvp-ready-modular-presets.md).
 
-### 16.7 In-world activation sequence after a patch
+### 16.7 Grace list after a patch
 
-The assumption "EMEVD derives the visual state from the grace bit on area load" was verified on Church of Elleh in 2026-05-09. Newer patches may change EMEVD scripting. `needs verification` after every major game patch.
+If a patch changes the layout of the grace list, `SetGraceRecord` leaves the block unchanged and prints a warning. The flag is still set, so the grace works for fast travel and has to be touched once.
 
 ## 17. Test coverage
 
@@ -392,10 +413,13 @@ The assumption "EMEVD derives the visual state from the grace bit on area load" 
 | `TestCompanionEventFlagsForGrace_Gatefront` | `backend/db/data/grace_companion_flags_test.go:5` | The companion set for Gatefront contains exactly the 4 expected constants (`EventFlagObtainedSpectralSteedWhistle`, `EventFlagMelinaGaveWhistle`, `EventFlagWhistleWorldState`, `EventFlagMelinaAcceptRefusePopup`) |
 | `TestCompanionEventFlagsForGrace_Unknown` | `backend/db/data/grace_companion_flags_test.go:28` | `CompanionEventFlagsForGrace(0xDEADBEEF)` returns `nil` (unknown grace ID) |
 | `TestCompanionEventFlagsForGrace_NoForbiddenFlags` | `backend/db/data/grace_companion_flags_test.go:35` | Iterates over **all** companion sets in `graceCompanionEventFlags`; checks that none of the 9 forbidden IDs appears |
+| `TestSetGraceRecord`, `TestSetGraceRecordRefusesWithoutChanges` | `backend/core/grace_records_test.go` | Add, activate and reset an entry; an unknown layout or a full block changes nothing |
+| `TestSetGraceVisited_*` | `internal/application/app_world_graces_test.go` | Flag and list entry stay in step; an already unlocked grace gets its entry with no flag changed |
+| `TestGraceBonfireIDs_OnePerGrace` | `backend/db/data/grace_bonfire_ids_test.go` | One unique BonfireId for each of the 419 graces |
 
 **No isolated test for**:
 
-- the `SetGraceVisited` endpoint (as a whole — pushUndo + 3 mutations + error propagation),
+- the `SetGraceVisited` endpoint as a whole (pushUndo + all mutations + error propagation),
 - `GetGraces` with various `EventFlagsOffset` states,
 - bulk Promise.all from the UI,
 - DoorFlag SET/CLEAR symmetry per-category (catacomb vs hero_grave).
@@ -410,12 +434,12 @@ A condensed list of open questions:
 2. **The count 419 stale after a patch** — no auto-regeneration from `regulation.bin`.
 3. **DLC vs base game classifier** — no `IsDLCGraceID` analog to `IsDLCMapFlag`.
 4. **DoorFlag two-way symmetry** — the game may treat CLEAR as a no-op.
-5. **In-world activation per-category** — verified only for Church of Elleh overworld.
+5. **Grace list on a console** — checked in game on PC only; the data layout is the same in PS4 saves.
 6. **`SetGraceVisited` validation of `graceID`** — no `IsKnownGraceID` check before mutation.
 7. **Bulk Promise.all undo stack** — N snapshots; no per-bulk single snapshot.
 8. **PvP module intent** — placeholder, no documented target semantics.
 9. **Quest progression side effects** — no pre-mutation warning for NPC-progression-critical flags.
-10. **Second occurrence of BonfireId in NetworkManager** — an empirical observation of one slot; not verified cross-slot / cross-platform.
+10. **Byte 0x09 of a grace list entry** — meaning unknown; the game recalculates it.
 
 ## 19. Cross-references
 

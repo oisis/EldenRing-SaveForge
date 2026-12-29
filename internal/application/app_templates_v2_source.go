@@ -2,6 +2,7 @@ package application
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/oisis/EldenRing-SaveForge/backend/db/data"
 	"github.com/oisis/EldenRing-SaveForge/backend/editor"
 	"github.com/oisis/EldenRing-SaveForge/backend/templates"
+	"github.com/oisis/EldenRing-SaveForge/backend/vm"
 )
 
 // Item scopes of a template export.
@@ -225,4 +227,44 @@ func buildQuickSlotsFromSlot(slot *core.SaveSlot) (*templates.QuickSlotsSection,
 		out.Physick = append(out.Physick, templates.QuickSlotRef{BaseItemID: tear, Name: meta.Name})
 	}
 	return out, nil
+}
+
+// buildChestSyncFromSlot lists the auto-replenish switch of every item the
+// character has a saved switch for or holds.
+func buildChestSyncFromSlot(slot *core.SaveSlot, charVM *vm.CharacterViewModel) (*templates.ChestSyncSection, error) {
+	saved, err := core.AutoReplenishList(slot)
+	if err != nil {
+		return nil, err
+	}
+	state, err := core.AutoReplenishState(slot)
+	if err != nil {
+		return nil, err
+	}
+	ids := heldItemIDs(charVM)
+	for _, entry := range saved {
+		ids[entry.ItemID] = true
+	}
+	out := &templates.ChestSyncSection{}
+	for _, itemID := range slices.Sorted(maps.Keys(ids)) {
+		enabled, ok := state(itemID)
+		if !ok {
+			continue
+		}
+		item := templates.ChestSyncItem{ItemID: itemID, Name: db.GetItemData(itemID).Name}
+		if enabled {
+			out.Enabled = append(out.Enabled, item)
+		} else {
+			out.Disabled = append(out.Disabled, item)
+		}
+	}
+	return out, nil
+}
+
+// heldItemIDs returns the IDs of everything in the inventory and the chest.
+func heldItemIDs(charVM *vm.CharacterViewModel) map[uint32]bool {
+	ids := make(map[uint32]bool)
+	for _, item := range slices.Concat(charVM.Inventory, charVM.Storage) {
+		ids[item.ID] = true
+	}
+	return ids
 }

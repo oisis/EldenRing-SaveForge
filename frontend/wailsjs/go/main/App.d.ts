@@ -338,6 +338,8 @@ export function SetBossesDefeated(arg1:number,arg2:Array<number>,arg3:boolean):P
 
 export function SetCharacterGender(arg1:number,arg2:number):Promise<void>;
 
+export function SetChestSync(arg1:number,arg2:Array<number>,arg3:boolean):Promise<void>;
+
 export function SetColosseumUnlocked(arg1:number,arg2:number,arg3:boolean):Promise<void>;
 
 export function SetCookbookUnlocked(arg1:number,arg2:number,arg3:boolean):Promise<void>;

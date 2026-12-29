@@ -102,6 +102,8 @@ Binary layout is described in [03-gaitem-map](03-gaitem-map.md). Here only the A
 
 The relation is **handle-based**: the weapon GaItem references the mounted gem by handle, not by ItemID. The same ItemID may have multiple separate copies (different handles) — each physically exists in `slot.GaItems` (e.g., scarab drops, Lost Ashes of War).
 
+A **mounted** gem has no Inventory or Storage record. In native saves only free gems have one. If a mounted gem keeps its record, the game lists it as free, and choosing it for another weapon takes it off the first one (checked in game on 2026-12-29). Every path that gives a weapon an AoW by ItemID must therefore create a new GaItem (`PatchWeaponAoW`) and must not mount a gem from the inventory. The repair scan reports such a leftover record as `mounted_aow_record`; the repair deletes the record and keeps the gem on the weapon.
+
 ```
 weapon GaItem (21B)               AoW GaItem (8B)
 +------+-------------+      +---->+--------+--------+

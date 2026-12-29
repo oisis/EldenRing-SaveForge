@@ -71,6 +71,13 @@ const (
 	ItemRecordModeSeparateInstances = "separate_instances"
 )
 
+// AutoReplenishDefault reports whether the game can refill an item from the chest
+// (ok) and whether that switch starts on.
+func AutoReplenishDefault(itemID uint32) (enabled, ok bool) {
+	enabled, ok = data.AutoReplenishDefaultByItemID[itemID]
+	return enabled, ok
+}
+
 // ItemRecordMode returns the physical storage semantics for an item. Goods and
 // ammunition keep their quantity in a stack record; weapons, armor, talismans
 // and Ashes of War use one physical record per copy. UI code must not infer
@@ -172,6 +179,8 @@ type GestureEntry struct {
 	Category string   `json:"category"`
 	Unlocked bool     `json:"unlocked"`
 	Flags    []string `json:"flags"` // "cut_content" | "pre_order" | "dlc_duplicate" | "ban_risk"
+	// OtherCopy is the ID of the second copy of the same gesture, 0 when there is none.
+	OtherCopy uint32 `json:"otherCopy"`
 }
 
 // GetAllGestureSlots returns all known gestures, one entry per gesture.
@@ -179,11 +188,13 @@ type GestureEntry struct {
 var getAllGestureSlots = sync.OnceValue(func() []GestureEntry {
 	entries := make([]GestureEntry, 0, len(data.AllGestures))
 	for _, g := range data.AllGestures {
+		other, _ := data.GestureVariant(g.ID)
 		entries = append(entries, GestureEntry{
-			ID:       g.ID,
-			Name:     g.Name,
-			Category: g.Category,
-			Flags:    g.Flags,
+			ID:        g.ID,
+			Name:      g.Name,
+			Category:  g.Category,
+			Flags:     g.Flags,
+			OtherCopy: other,
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool {

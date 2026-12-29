@@ -377,7 +377,13 @@ War-Dead Catacombs (requires Radahn defeat), 3 DLC catacombs (m61 tiles, `20{col
 | Summoning Pools — wrong flag IDs post-patch v1.12 | **fix ready** | [spec/42](spec/42-summoning-pools-bug.md) |
 | Colosseum toggle — no visible in-game effect (may need online mode) | unverified | — |
 | Boss Kill set only the 9xxx flag, so the boss stayed alive | ✅ fixed | [spec/38](spec/38-boss-multiflag.md) |
-| Grace toggle — map visible but not fast-travel activated | known limitation | — |
+| Unlocked graces showed "Touch grace" on the first visit | ✅ fixed | [spec/47](spec/47-site-of-grace-activation.md) |
+| Template mounted an inventory Ash of War, so the game could take it off the weapon | ✅ fixed, older saves repairable | [spec/54](spec/54-ash-of-war.md) |
+| Unlock All added a second copy of The Ring gesture | ✅ fixed, older saves repairable | [spec/08](spec/08-spells-gestures.md) |
+| Chest sync (auto-replenish) switches in Game Items and templates | ✅ added, checked in game on PC | [spec/08](spec/08-spells-gestures.md) |
+| Add Settings showed levels from another save | ✅ fixed, Save button per character | — |
+| Set all weapons levels skipped the chest and failed after switching characters | ✅ fixed | — |
+| Super Merchant tab | ⏸ hidden behind `ENABLE_SUPER_MERCHANT` in `PvPTab.tsx` | — |
 | Leyndell graces — Royal Capital and Ashen Capital phases mixed into one list | ✅ fixed | — |
 | Phantom/duplicate character slot + in-place delete (no shift) | ✅ fixed (PS4-verified) | CHANGELOG |
 

@@ -3,6 +3,29 @@ package data
 // GestureEmptySentinel is the value used for empty gesture slots in the save file.
 const GestureEmptySentinel = uint32(0xFFFFFFFE)
 
+// The Ring exists twice: the pre-order bonus and the copy a character earns in
+// the game. The game sets GestureRingCoopFlag for the earned copy.
+const (
+	GestureRingPreOrder = uint32(217)
+	GestureRingCoop     = uint32(219)
+	GestureRingCoopFlag = uint32(60850)
+)
+
+// gestureVariants pairs the IDs that are copies of one gesture. A character
+// should have only one of each pair.
+var gestureVariants = map[uint32]uint32{
+	GestureRingPreOrder: GestureRingCoop,
+	GestureRingCoop:     GestureRingPreOrder,
+	227:                 233,
+	233:                 227,
+}
+
+// GestureVariant returns the other copy of a gesture that exists twice.
+func GestureVariant(id uint32) (uint32, bool) {
+	other, ok := gestureVariants[id]
+	return other, ok
+}
+
 // GestureDef defines a single gesture. The ID is the canonical save-slot ID
 // the game writes into the gesture array. All vanilla gesture IDs are odd —
 // previous versions of this editor encoded an "EvenID/OddID body type" theory

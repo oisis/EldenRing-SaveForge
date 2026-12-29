@@ -70,6 +70,7 @@ export function useInventoryWorkspace(): UseInventoryWorkspaceResult {
     // Tracked in a ref to avoid stale-closure issues inside async callbacks.
     const sessionIDRef = useRef<string>('');
     const characterIndexRef = useRef<number | null>(null);
+    const unmountedRef = useRef(false);
 
     const applySnapshot = useCallback((snap: editor.InventoryWorkspaceSnapshot | null) => {
         setSnapshot(snap);
@@ -93,6 +94,13 @@ export function useInventoryWorkspace(): UseInventoryWorkspaceResult {
         setLastError(null);
         try {
             const snap = await StartInventoryEditSession(charIndex);
+            // The backend replaces only a session of the same character. One left
+            // open for another character would block every other edit of it.
+            const stale = unmountedRef.current
+                ? snap?.sessionID
+                : characterIndexRef.current !== charIndex ? sessionIDRef.current : '';
+            if (stale) DiscardInventoryEditSession(stale).catch(() => { /* best-effort cleanup */ });
+            if (unmountedRef.current) return null;
             applySnapshot(snap);
             return snap;
         } catch (err) {
@@ -291,7 +299,9 @@ export function useInventoryWorkspace(): UseInventoryWorkspaceResult {
 
     // On unmount, attempt to discard any in-flight session to avoid leaks.
     useEffect(() => {
+        unmountedRef.current = false;
         return () => {
+            unmountedRef.current = true;
             const id = sessionIDRef.current;
             if (id) {
                 DiscardInventoryEditSession(id).catch(() => { /* best-effort cleanup */ });

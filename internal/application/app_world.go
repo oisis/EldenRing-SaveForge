@@ -43,7 +43,8 @@ func (a *App) GetGraces(slotIndex int) ([]db.GraceEntry, error) {
 
 // SetGraceVisited sets the grace EventFlag (71xxx–76xxx) used for map marker and fast-travel list.
 // Does not touch LastRestedGrace — the game updates that automatically on arrival.
-// Does not persist the in-world object visual state — EMEVD derives it from the EventFlag at area load.
+// Also keeps the character's Site of Grace list in step, so the game does not ask the player to
+// activate an unlocked grace on the first visit.
 func (a *App) SetGraceVisited(slotIndex int, graceID uint32, visited bool) error {
 	a.saveMu.RLock()
 	defer a.saveMu.RUnlock()
@@ -73,11 +74,20 @@ func (a *App) SetGraceVisited(slotIndex int, graceID uint32, visited bool) error
 // applyGraceVisited performs the complete grace write on one slot. It is shared
 // by the real mutation and Debug Mode's clone so planned effects include the
 // entrance-door and SET-only companion flags without duplicating writer logic.
+//
+// Unlocking a grace that is already unlocked changes no flags. It only adds a
+// missing entry to the grace list, which repairs graces unlocked by versions
+// that did not write the list.
 func applyGraceVisited(slot *core.SaveSlot, graceID uint32, visited bool) error {
 	flags := slot.Data[slot.EventFlagsOffset:]
+	if already, err := db.GetEventFlag(flags, graceID); err == nil && already && visited {
+		syncGraceRecord(slot, graceID, true)
+		return nil
+	}
 	if err := db.SetEventFlag(flags, graceID, visited); err != nil {
 		return fmt.Errorf("failed to set grace %d: %w", graceID, err)
 	}
+	syncGraceRecord(slot, graceID, visited)
 
 	if gd, ok := data.Graces[graceID]; ok && gd.DoorFlag != 0 {
 		if err := db.SetEventFlag(flags, gd.DoorFlag, visited); err != nil {
@@ -95,6 +105,19 @@ func applyGraceVisited(slot *core.SaveSlot, graceID uint32, visited bool) error 
 		}
 	}
 	return nil
+}
+
+// syncGraceRecord updates the grace's entry in the character's grace list. The
+// flag alone already gives the map marker and fast travel, so a list that cannot
+// be read does not block the unlock.
+func syncGraceRecord(slot *core.SaveSlot, graceID uint32, visited bool) {
+	bonfireID, ok := data.GraceBonfireIDs[graceID]
+	if !ok {
+		return
+	}
+	if err := core.SetGraceRecord(slot, bonfireID, visited); err != nil {
+		fmt.Printf("Warning: grace %d: %v\n", graceID, err)
+	}
 }
 
 // GetBosses returns all boss encounters with defeated state from the specified character slot
@@ -556,6 +579,9 @@ func applyGestureUnlocked(slot *core.SaveSlot, gestureID uint32, unlocked bool) 
 				writeGestureSlots(slot.Data, gestureDataOff, gestureSlots)
 				return nil
 			}
+			if other, ok := data.GestureVariant(gestureID); ok && gID == other {
+				return fmt.Errorf("the character already has the other copy of this gesture")
+			}
 		}
 		for i, gID := range gestureSlots {
 			if gID == data.GestureEmptySentinel {
@@ -600,7 +626,8 @@ func writeGestureSlots(slotData []byte, gestureDataOff int, slots []uint32) {
 }
 
 // BulkSetGesturesUnlocked adds or removes multiple gestures in a single call.
-// gestureIDs are canonical EvenIDs from the UI; body-type variants are resolved automatically.
+// gestureIDs are the canonical odd save-slot IDs. A gesture whose other copy the
+// character already has is skipped.
 func (a *App) BulkSetGesturesUnlocked(slotIndex int, gestureIDs []uint32, unlocked bool) error {
 	a.saveMu.RLock()
 	defer a.saveMu.RUnlock()
@@ -645,7 +672,7 @@ func applyBulkGesturesUnlocked(slot *core.SaveSlot, gestureIDs []uint32, unlocke
 			present[gID] = true
 		}
 		for _, gestureID := range gestureIDs {
-			if present[gestureID] {
+			if other, ok := data.GestureVariant(gestureID); present[gestureID] || ok && present[other] {
 				continue
 			}
 			placed := false

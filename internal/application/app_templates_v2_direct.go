@@ -216,6 +216,9 @@ func (d *directTemplateApply) run() (bool, error) {
 	if err := d.applyQuickSlots(); err != nil {
 		return false, err
 	}
+	if err := d.applyChestSync(); err != nil {
+		return false, err
+	}
 	if len(d.applied) == 0 {
 		return false, nil
 	}
@@ -471,6 +474,59 @@ func (d *directTemplateApply) applyQuickSlots() error {
 	if len(quick)+len(tears) > 0 {
 		d.applied = append(d.applied, "quickSlots")
 	}
+	return nil
+}
+
+// applyChestSync sets the auto-replenish switches. An item the character neither
+// holds nor has a saved switch for is skipped: the game sets its switch when the
+// character gets the item.
+func (d *directTemplateApply) applyChestSync() error {
+	section := d.tpl.Sections.ChestSync
+	if !d.tpl.Selection.ChestSync.HasAny() || section == nil {
+		return nil
+	}
+	charVM, err := vm.MapParsedSlotToVM(d.slot)
+	if err != nil {
+		return fmt.Errorf("chest sync: %w", err)
+	}
+	saved, err := core.AutoReplenishList(d.slot)
+	if err != nil {
+		return fmt.Errorf("chest sync: %w", err)
+	}
+	state, err := core.AutoReplenishState(d.slot)
+	if err != nil {
+		return fmt.Errorf("chest sync: %w", err)
+	}
+	known := heldItemIDs(charVM)
+	for _, entry := range saved {
+		known[entry.ItemID] = true
+	}
+
+	changes := make(map[uint32]bool)
+	skipped := 0
+	collect := func(items []templates.ChestSyncItem, enabled bool) {
+		for _, item := range items {
+			current, ok := state(item.ItemID)
+			switch {
+			case !ok || !known[item.ItemID]:
+				skipped++
+			case current != enabled:
+				changes[item.ItemID] = enabled
+			}
+		}
+	}
+	collect(section.Enabled, true)
+	collect(section.Disabled, false)
+	if skipped > 0 {
+		d.warn(templates.IssueCodeChestSyncSkipped, "", 0, "chest sync was not set for %d item(s) this character does not have", skipped)
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	if err := core.SetAutoReplenish(d.slot, changes); err != nil {
+		return fmt.Errorf("chest sync: %w", err)
+	}
+	d.applied = append(d.applied, "chestSync")
 	return nil
 }
 

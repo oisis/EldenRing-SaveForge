@@ -79,6 +79,7 @@ interface LoadoutSelection {
     equipment?: boolean;
     spells?: boolean;
     quickSlots?: boolean;
+    chestSync?: boolean;
 }
 
 // ItemScope narrows which items the template carries. The values mirror
@@ -101,7 +102,7 @@ const PRESETS = [
     {
         key: 'character',
         label: 'Whole character',
-        hint: 'Profile, stats, every item with its order, equipment, spells and quick slots',
+        hint: 'Profile, stats, every item with its order, equipment, spells, quick slots and chest sync',
         character: true,
         scope: 'all',
         loadout: true,
@@ -168,6 +169,7 @@ export function buildSelectionJSON(
     if (loadout.equipment === true) out.equipment = true;
     if (loadout.spells === true) out.spells = true;
     if (loadout.quickSlots === true) out.quickSlots = true;
+    if (loadout.chestSync === true) out.chestSync = true;
     return JSON.stringify(out);
 }
 
@@ -191,6 +193,7 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
     const [includeEquipment, setIncludeEquipment] = useState(false);
     const [includeSpells, setIncludeSpells] = useState(false);
     const [includeQuickSlots, setIncludeQuickSlots] = useState(false);
+    const [includeChestSync, setIncludeChestSync] = useState(false);
     const [itemScope, setItemScope] = useState<ItemScope>('all');
     const [skipKeyItems, setSkipKeyItems] = useState(false);
     const [previewing, setPreviewing] = useState(false);
@@ -217,7 +220,7 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
         [statsSelection],
     );
     const canPreview =
-        (hasAnyProfile || hasAnyStats || includeItems || includeEquipment || includeSpells || includeQuickSlots) &&
+        (hasAnyProfile || hasAnyStats || includeItems || includeEquipment || includeSpells || includeQuickSlots || includeChestSync) &&
         !previewing;
     const inventoryOrderAvailable = includeItems && scopeHasInventoryOrder(itemScope);
     const storageOrderAvailable = includeItems && scopeHasStorageOrder(itemScope);
@@ -251,6 +254,7 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
         setIncludeEquipment(preset.loadout);
         setIncludeSpells(preset.loadout);
         setIncludeQuickSlots(preset.loadout);
+        setIncludeChestSync(preset.character);
     };
 
     const onPreview = useCallback(async () => {
@@ -263,7 +267,12 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
                 inventoryLayout: inventoryOrderAvailable && includeInventoryLayout,
                 storageLayout: storageOrderAvailable && includeStorageLayout,
             },
-            { equipment: includeEquipment, spells: includeSpells, quickSlots: includeQuickSlots },
+            {
+                equipment: includeEquipment,
+                spells: includeSpells,
+                quickSlots: includeQuickSlots,
+                chestSync: includeChestSync,
+            },
         );
         const opts = main.BuildTemplateV2ExportOptions.createFrom({
             name,
@@ -293,6 +302,7 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
         includeEquipment,
         includeSpells,
         includeQuickSlots,
+        includeChestSync,
         itemScope,
         skipKeyItems,
         profileSelection,
@@ -535,6 +545,12 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
                             label="Quick items, pouch and Physick mixture"
                             checked={includeQuickSlots}
                             onChange={setIncludeQuickSlots}
+                        />
+                        <CheckRow
+                            id="create-template-v2-chest-sync"
+                            label="Chest sync (which items the game refills from the chest)"
+                            checked={includeChestSync}
+                            onChange={setIncludeChestSync}
                         />
                     </section>
                 </div>

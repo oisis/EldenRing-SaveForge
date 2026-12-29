@@ -7,7 +7,7 @@ import "fmt"
 // Reference: tmp/repos/er-save-manager/parser/world.py:NetMan
 type NetMan struct {
 	Unk0x0 uint32
-	Data   [0x20000]byte // 128 KB opaque payload
+	Data   [0x20000]byte // chunk chain, see grace_records.go
 }
 
 const NetManSize = 4 + 0x20000

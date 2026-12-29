@@ -167,8 +167,7 @@ func UpdateWeapon(snap *InventoryWorkspaceSnapshot, uid string, patch WeaponPatc
 }
 
 // SetOwnedWeaponLevels is the batch "set every owned weapon to these
-// levels" primitive. It walks the INVENTORY container only (Storage is
-// never iterated, so it can never be touched), selects weapon-editable
+// levels" primitive. It walks Inventory and Storage, selects weapon-editable
 // items (IsWeapon — includes shields) whose MaxUpgrade is EXACTLY 25
 // (standard) or 10 (special/somber, incl. somber shields), clamps the
 // requested level to the item's MaxUpgrade, and applies an absolute SET
@@ -176,7 +175,7 @@ func UpdateWeapon(snap *InventoryWorkspaceSnapshot, uid string, patch WeaponPatc
 // of ItemID, the current infusion, Ash of War, handle, quantity and every
 // other field are preserved. Items with MaxUpgrade 0 / unknown / non-weapon
 // (Spirit Ashes, armor, talismans) are skipped; pass-through records never
-// reach InventoryItems and so are skipped by construction.
+// reach the item lists and so are skipped by construction.
 //
 // The SET may raise OR lower a weapon's level. A weapon already sitting at
 // its target level is left untouched (no UpdateWeapon call, so no pending
@@ -194,29 +193,31 @@ func SetOwnedWeaponLevels(snap *InventoryWorkspaceSnapshot, upgrade25, upgrade10
 		return 0, fmt.Errorf("SetOwnedWeaponLevels: nil snapshot")
 	}
 	changed := 0
-	for i := range snap.InventoryItems {
-		it := &snap.InventoryItems[i]
-		if !it.IsWeapon {
-			continue
+	for _, items := range [][]EditableItem{snap.InventoryItems, snap.StorageItems} {
+		for i := range items {
+			it := &items[i]
+			if !it.IsWeapon {
+				continue
+			}
+			var target int
+			switch it.MaxUpgrade {
+			case 25:
+				target = ClampUpgrade(upgrade25, it.MaxUpgrade)
+			case 10:
+				target = ClampUpgrade(upgrade10, it.MaxUpgrade)
+			default:
+				continue
+			}
+			// Already at target — skip so no no-op patch or spurious Undo is
+			// produced. This is what keeps `changed` an honest count.
+			if it.CurrentUpgrade == target {
+				continue
+			}
+			if err := UpdateWeapon(snap, it.UID, WeaponPatch{SetUpgrade: true, Upgrade: target}); err != nil {
+				return changed, fmt.Errorf("SetOwnedWeaponLevels: %s: %w", it.Name, err)
+			}
+			changed++
 		}
-		var target int
-		switch it.MaxUpgrade {
-		case 25:
-			target = ClampUpgrade(upgrade25, it.MaxUpgrade)
-		case 10:
-			target = ClampUpgrade(upgrade10, it.MaxUpgrade)
-		default:
-			continue
-		}
-		// Already at target — skip so no no-op patch or spurious Undo is
-		// produced. This is what keeps `changed` an honest count.
-		if it.CurrentUpgrade == target {
-			continue
-		}
-		if err := UpdateWeapon(snap, it.UID, WeaponPatch{SetUpgrade: true, Upgrade: target}); err != nil {
-			return changed, fmt.Errorf("SetOwnedWeaponLevels: %s: %w", it.Name, err)
-		}
-		changed++
 	}
 	return changed, nil
 }
