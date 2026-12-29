@@ -76,7 +76,7 @@ var Graces = map[uint32]GraceData{
 	0x00011635: B("Mimic Tear (Siofra River)"),
 	0x00011636: G("Siofra River Bank (Siofra River)"),
 	0x00011637: G("Worshippers' Woods (Siofra River)"),
-	0x00011638: B("Ancestral Woods (Siofra River)"),
+	0x00011638: G("Ancestral Woods (Siofra River)"),
 	0x00011639: G("Aqueduct-Facing Cliffs (Siofra River)"),
 	0x0001163A: G("Night's Sacred Ground (Siofra River)"),
 	0x0001163B: G("Below the Well (Siofra River)"),
@@ -271,7 +271,7 @@ var Graces = map[uint32]GraceData{
 	// --- Ruin-Strewn Precipice ---
 	0x000120AC: B("Magma Wyrm (Liurnia North)"),
 	0x000120AD: G("Ruin-Strewn Precipice (Liurnia North)"),
-	0x000120AE: B("Ruin-Strewn Precipice Overlook (Altus Plateau)"),
+	0x000120AE: G("Ruin-Strewn Precipice Overlook (Altus Plateau)"),
 
 	// --- Shadow of the Erdtree — DLC Dungeons ---
 	0x00012110: Cat("Fog Rift Catacombs (Gravesite Plain)", 0),
@@ -364,7 +364,7 @@ var Graces = map[uint32]GraceData{
 	0x000129B2: G("Foot of the Four Belfries (Liurnia West)"),
 	0x000129B5: G("Road to the Manor (Liurnia West)"),
 	0x000129B6: G("Main Caria Manor Gate (Liurnia West)"),
-	0x000129B7: B("Slumbering Wolf's Shack (Liurnia West)"),
+	0x000129B7: G("Slumbering Wolf's Shack (Liurnia West)"),
 	0x000129BA: G("Revenger's Shack (Liurnia West)"),
 	0x000129C3: G("The Four Belfries (Liurnia West)"),
 	0x000129C4: G("Ranni's Rise (Liurnia West)"),
