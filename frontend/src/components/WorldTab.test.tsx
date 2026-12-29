@@ -259,6 +259,19 @@ describe('WorldTab Sites of Grace boss-arena skip', () => {
         await waitFor(() => expect(SetGraceVisited).toHaveBeenCalledWith(0, 2, true));
         expect(SetGraceVisited).toHaveBeenCalledWith(0, 1, true);
     });
+
+    it('Unlock All also sends graces that are already unlocked, even skipped boss arenas', async () => {
+        vi.mocked(GetGraces).mockResolvedValue([
+            { ...grace(1, 'Plain Grace', false), visited: true },
+            { ...grace(2, 'Arena Grace', true), visited: true },
+            grace(3, 'Locked Arena Grace', true),
+        ] as db.GraceEntry[]);
+        await renderAndLoad();
+        fireEvent.click(screen.getAllByRole('button', { name: 'Unlock All' })[0]);
+        await waitFor(() => expect(SetGraceVisited).toHaveBeenCalledWith(0, 2, true));
+        expect(SetGraceVisited).toHaveBeenCalledWith(0, 1, true);
+        expect(SetGraceVisited).not.toHaveBeenCalledWith(0, 3, true);
+    });
 });
 
 describe('WorldTab state across characters and refreshes', () => {

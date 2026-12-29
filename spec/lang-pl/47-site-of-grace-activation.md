@@ -14,7 +14,8 @@ Zdefiniować jednoznacznie, co edytor **realnie** robi przy aktywacji Site of Gr
 - jaki bit jest ustawiany dla samej gracji,
 - jaki bit drzwi dla dungeonu (Cat/HG),
 - które flagi towarzyszące są ustawiane (SET‑only) i dlaczego nie są czyszczone,
-- czego edytor **nie** dotyka (`LastRestedGrace`, MapFlags, BonfireId),
+- który wpis na liście gracji w grze idzie w parze z flagą,
+- czego edytor **nie** dotyka (`LastRestedGrace`, MapFlags),
 - jaki jest status modułu „Sites of Grace” w PvP prep,
 - gdzie kończy się implementacja a zaczyna `needs verification`.
 
@@ -33,7 +34,7 @@ Nie powiela helper API event flag (patrz [15-event-flags.md](15-event-flags.md))
 | Tier risk gate `bulk_grace_unlock` | ✅ Tier 1 (`RiskActionButton`) |
 | Companion flag policy SET‑only | ✅ enforced w `app_world.go:73‑81`, pokryte testem (`tests/grace_companion_flags_test.go`) |
 | PvP preset module `SitesOfGrace` | ❌ placeholder — zwraca warning „planned but not enabled in this version” (`app_pvp.go:108‑110`) |
-| In‑world activation sequence (cutscena/animacja) | ⚠️ `needs verification` per‑category (Church of Elleh overworld — testowany, inne kategorie — nie) |
+| Wpis na liście gracji (brak „Dotknij łaski” przy pierwszej wizycie) | ✅ `backend/core/grace_records.go`, sprawdzone w grze (§7) |
 
 ## 3. Source of truth w kodzie
 
@@ -55,7 +56,7 @@ Nie powiela helper API event flag (patrz [15-event-flags.md](15-event-flags.md))
 
 ## 4. Mental model
 
-Aktywacja gracji w SaveForge to pojedynczy bit w bitfieldzie `EventFlags`, opcjonalnie z drobnym fan‑outem:
+Aktywacja gracji w SaveForge to bit w bitfieldzie `EventFlags` i wpis na liście gracji w grze, opcjonalnie z drobnym fan‑outem:
 
 ```
 SetGraceVisited(slot, graceID, visited)
@@ -63,10 +64,13 @@ SetGraceVisited(slot, graceID, visited)
   ├─ SetEventFlag(flags, graceID, visited)  ← bit gracji (71xxx–76xxx)
   ├─ if DoorFlag != 0:
   │     SetEventFlag(flags, DoorFlag, visited)   ← drzwi dungeonu (Cat/HG)
+  ├─ core.SetGraceRecord(slot, bonfireID, visited)  ← lista gracji w NetMan (§6.3)
   └─ if visited == true:
         for each f in CompanionEventFlagsForGrace(graceID):
           SetEventFlag(flags, f, true)       ← SET-only; brak ścieżki clear
 ```
+
+Gdy gracja jest już odblokowana, zapisywany jest tylko wpis na liście. Żadna flaga się nie zmienia, więc ponowne Unlock All nie otwiera znów drzwi i nie ustawia flag towarzyszących.
 
 Bit gracji + opcjonalny `DoorFlag` to **w pełni symetryczna** para SET/CLEAR. Companion flags są **asymetryczne** — patrz §8.
 
@@ -118,9 +122,27 @@ Dotyczy wyłącznie wpisów `DungeonType == "catacomb"` lub `"hero_grave"` — p
 
 `needs verification`: czy gra rzeczywiście **zamyka** drzwi dungeonu, gdy DoorFlag zostanie wyclear'owane przy `visited=false`, **nie zostało zweryfikowane in‑game**. Mechanika oparta na założeniu, że `DoorFlag` jest two‑way trigger (open jeśli SET, closed jeśli CLEAR) — w grze może być one‑way (open trigger, ale CLEAR nie ma efektu).
 
-### 6.3 BonfireId — osobny namespace
+### 6.3 BonfireId i lista gracji
 
-Gra używa też **drugiej** przestrzeni ID dla gracji — `BonfireId` formatu 10‑cyfrowego (np. `1042362950` = Church of Elleh). Jest przechowywany jako pojedynczy skalar `LastRestedGrace` w `PreEventFlagsScalars` (patrz [14-game-state.md](14-game-state.md)) i zarządzany **wyłącznie przez grę** — edytor go nie ustawia. SaveForge **nie utrzymuje** mapowania `EventFlag ID → BonfireId`.
+Gra używa też **drugiej** przestrzeni ID dla gracji, `BonfireId` (`bonfireEntityId` w `BonfireWarpParam`). To liczba 10-cyfrowa, np. `1042361950` dla Church of Elleh. `backend/db/data/grace_bonfire_ids.go` mapuje na nią wszystkie 419 flag, każdą na jedno unikalne ID.
+
+Występuje w dwóch miejscach:
+
+- `LastRestedGrace` w `PreEventFlagsScalars` (patrz [14-game-state.md](14-game-state.md)) zawiera BonfireId + 1000. Zarządza nim gra, edytor go nie ustawia.
+- Lista gracji w sekcji `NetMan` ma po jednym wpisie na każdą grację, w której pobliżu była postać.
+
+`NetMan` to `u32`, a po nim łańcuch bloków: `type u16, flags u16, size u32, data`. Każdy łańcuch zamyka blok typu `0xFFFF` o rozmiarze 0, reszta sekcji to zera. Blok 8 to lista gracji: nagłówek 12 bajtów, a po nim zagnieżdżony łańcuch wpisów typu 0 i rozmiaru 12.
+
+| Offset we wpisie | Typ | Znaczenie |
+|---|---|---|
+| 0x00 | u32 | BonfireId |
+| 0x04 | u32 | 10 = aktywowana, 0 = widziana, ale nieaktywowana |
+| 0x08 | u8 | 0 |
+| 0x09 | u8 | 0 albo 1, nieznane; gra przelicza je przy zapisie |
+| 0x0A | u8 | 1 = aktywowana |
+| 0x0B | u8 | 0xFF |
+
+Przy wczytaniu gra dopasowuje istniejące wpisy do flag. Flagę bez wpisu traktuje jak grację, której nikt nie dotknął: znacznik na mapie i szybka podróż działają, ale pierwsza wizyta pokazuje „Dotknij łaski”. Dlatego edytor zapisuje wpis razem z flagą. Układ i zgodność z flagami były takie same w 81 slotach postaci z zapisów PC i PS4.
 
 ## 7. Visited / activated semantics
 
@@ -130,10 +152,10 @@ Gra używa też **drugiej** przestrzeni ID dla gracji — `BonfireId` formatu 10
 | **Znacznik na mapie** | Wyprowadzane przez UI/EMEVD z bit gracji | ✅ (efekt uboczny SET bitu) |
 | **Wpis na fast‑travel** | jw. | ✅ (efekt uboczny SET bitu) |
 | **`LastRestedGrace` BonfireId** | Gra przy fizycznym dotknięciu / odpoczynku | ❌ edytor nie dotyka — patrz §13 |
-| **In‑world activation sequence** (animacja, cutscena NPC) | EMEVD przy load obszaru (większość kategorii); może wymagać dodatkowych flag area‑load (np. 69300, 78101) | ❌ edytor nie ustawia |
+| **„Dotknij łaski” przy pierwszej wizycie** | Gra, gdy na liście gracji nie ma aktywowanego wpisu | ✅ `core.SetGraceRecord` dodaje lub aktywuje wpis (§6.3) |
 | **MapFlags (62xxx/82xxx)** | Map reveal — osobna warstwa | ❌ — patrz [27-map-reveal.md](27-map-reveal.md) |
 
-`needs verification`: założenie „EMEVD wyprowadza in‑world state z bit gracji przy load obszaru” jest zweryfikowane **tylko dla Church of Elleh (76100, overworld)** w historycznym save diff (2026‑05‑09 — patrz `docs/CHANGELOG.md`). Inne kategorie (legacy dungeons, catacombs, DLC) — nie zostały zweryfikowane indywidualnie.
+Sprawdzone w grze 2026-12-29 (PC, offline). Przed zmianą siedem gracji bez wpisu na liście pokazywało przy pierwszej wizycie „Dotknij łaski”. Z wpisem dziesięć wizyt na dwóch postaciach pokazało „Odpocznij w miejscu łaski”, a odpoczynek w Krzyżu przy gościńcu od razu otworzył menu gracji. Gracja zablokowana w edytorze znów pokazała „Dotknij łaski”. Niesprawdzone: konsola oraz każda z 419 gracji z osobna.
 
 ## 8. Grace companion flags
 
@@ -231,14 +253,12 @@ Z `frontend/src/components/WorldTab.tsx`:
 |---|---|---|
 | `handleGraceToggle(grace, visited)` | `SetGraceVisited` per‑grace | brak modalu (single toggle) |
 | `handleUnlockRegionGraces(rg)` | `SetGraceVisited(true)` per gracja regionu (Promise.all) | brak modalu (bulk per region) |
-| `handleUnlockAllGraces()` | `SetGraceVisited(true)` na wszystkich nieaktywnych (filter: skipBossArenas + Ashen Capital opt‑in) (Promise.all) | **Tier 1** `RiskActionButton riskKey="bulk_grace_unlock"` |
+| `handleUnlockAllGraces()` | `SetGraceVisited(true)` na wszystkich nieaktywnych (filter: skipBossArenas + Ashen Capital opt‑in) oraz na wszystkich aktywnych, żeby uzupełnić brakujące wpisy na liście (Promise.all) | **Tier 1** `RiskActionButton riskKey="bulk_grace_unlock"` |
 | `handleLockAllGraces()` | `SetGraceVisited(false)` na wszystkich aktywnych (Promise.all) | brak modalu |
 
 UI nota w `WorldTab.tsx:406`:
 
-> Sites of Grace unlocked here will appear on the map and become available for fast travel. Some graces may still play their in‑world activation sequence when visited.
-
-Ta nota świadomie nie obiecuje pełnej aktywacji wizualnej.
+> Sites of Grace unlocked here will appear on the map and become available for fast travel, with no need to activate them on the first visit. If the game still asks you to touch graces unlocked by an older version, use Unlock All again.
 
 `needs verification`: bulk handlery wywołują `SetGraceVisited` w `Promise.all` — każdy call jest **osobnym** `pushUndo`. Sekwencja N wywołań tworzy N snapshotów undo, nie 1 bulk snapshot. Test pokrycia: brak isolated test "Promise.all bulk SetGraceVisited — undo stack size N".
 
@@ -304,7 +324,7 @@ Odwrotnie: `RevealAllMap` / `revealBaseMap` / `revealDLCMap` (patrz 27) **nie us
 
 Powód: `LastRestedGrace` to BonfireId (osobny namespace — §6.3), zarządzany runtime przez grę przy fizycznym dotknięciu / teleportacji. Ustawienie tego pola edytorem nie jest potrzebne; gra je nadpisze przy pierwszym arrival.
 
-Drugie wystąpienie BonfireId — w sekcji NetworkManager (`slot.Data[≈0x1F636A]` w testowym slocie, ~1300 B za końcem EventFlags) — również **nieruszone** przez edytor. Empiryczna obserwacja z save diff 2026‑05‑09. `needs verification` co do dokładnego offsetu w innych slotach / wersjach.
+Drugie miejsce z BonfireId to lista gracji w sekcji NetManager, którą edytor utrzymuje w zgodzie z flagami (§6.3).
 
 `SetGraceVisited` nie wpływa też na: `TotalDeathsCount`, `InGameCountdownTimer`, NG+ stan ([14-game-state.md](14-game-state.md)).
 
@@ -312,13 +332,14 @@ Drugie wystąpienie BonfireId — w sekcji NetworkManager (`slot.Data[≈0x1F636
 
 ### 15.1 Atomowość
 
-`SetGraceVisited` ma **3 mutacje** w jednym wywołaniu (przy `visited=true` z DoorFlag + companion flags):
+`SetGraceVisited` ma **4 mutacje** w jednym wywołaniu (przy `visited=true` z DoorFlag + companion flags):
 
 1. bit gracji (`SetEventFlag(graceID, true)`),
-2. opcjonalnie bit drzwi (`SetEventFlag(DoorFlag, true)`),
-3. opcjonalnie N bitów companion (`SetEventFlag(companions[i], true)`).
+2. wpis na liście gracji (`core.SetGraceRecord`),
+3. opcjonalnie bit drzwi (`SetEventFlag(DoorFlag, true)`),
+4. opcjonalnie N bitów companion (`SetEventFlag(companions[i], true)`).
 
-Brak per‑flag rollbacku. Jeśli krok 1 powiedzie się, a krok 2 zwróci error, error jest propagowany do callera ale **krok 1 zostaje** (bit gracji już ustawiony). Krok 3 (companion flags) używa `fmt.Printf` zamiast error propagation — błędy są **logowane, nie zwracane**.
+Brak per‑flag rollbacku. Jeśli krok 1 powiedzie się, a krok 3 zwróci error, error jest propagowany do callera, ale **kroki 1 i 2 zostają**. Kroki 2 i 4 używają `fmt.Printf` zamiast error propagation — błędy są **logowane, nie zwracane**.
 
 ### 15.2 Snapshot undo (save‑level)
 
@@ -328,7 +349,7 @@ Bulk handler z UI (`handleUnlockAllGraces`) robi N×`SetGraceVisited` przez `Pro
 
 ### 15.3 Brak idempotency check
 
-`SetGraceVisited(graceID, true)` na już SET bicie ponownie przejdzie przez `pushUndo` + `SetEventFlag` + companion fan‑out. Idempotentne w sensie wyniku (bit pozostaje `=1`), ale **nie no‑op** w sensie kosztu (snapshot, mutacje).
+`SetGraceVisited(graceID, true)` na już SET bicie przechodzi przez `pushUndo` i zapisuje tylko wpis na liście gracji (§6.3). Flagi pozostają bez zmian. Kolejne powtórzenie nic nie zmienia.
 
 ### 15.4 Companion flags rollback asymmetry
 
@@ -378,9 +399,9 @@ Bulk Unlock All — N×`SetGraceVisited` przez `Promise.all`. Jeśli np. 200/419
 
 `opts.SitesOfGrace=true` w `ApplyPvPPreparation` nie ustawi gracji. User‑facing efekt: warning w return value, ale brak fail‑loud (no error). Możliwe, że użytkownik PvP zakłada, że moduł robi unlock — patrz [48-pvp-ready-modular-presets.md](48-pvp-ready-modular-presets.md).
 
-### 16.7 In‑world activation sequence po patchu
+### 16.7 Lista gracji po patchu
 
-Założenie „EMEVD wyprowadza visual state z bit gracji przy load obszaru” było zweryfikowane na Church of Elleh w 2026‑05‑09. Nowsze patche mogą zmienić EMEVD scripting. `needs verification` po każdym dużym patchu gry.
+Jeśli patch zmieni układ listy gracji, `SetGraceRecord` zostawia sekcję bez zmian i wypisuje ostrzeżenie. Flaga i tak zostaje ustawiona, więc szybka podróż działa, a grację trzeba raz dotknąć.
 
 ## 17. Test coverage
 
@@ -392,10 +413,13 @@ Założenie „EMEVD wyprowadza visual state z bit gracji przy load obszaru” b
 | `TestCompanionEventFlagsForGrace_Gatefront` | `backend/db/data/grace_companion_flags_test.go:5` | Companion set dla Gatefront zawiera dokładnie 4 oczekiwane stałe (`EventFlagObtainedSpectralSteedWhistle`, `EventFlagMelinaGaveWhistle`, `EventFlagWhistleWorldState`, `EventFlagMelinaAcceptRefusePopup`) |
 | `TestCompanionEventFlagsForGrace_Unknown` | `backend/db/data/grace_companion_flags_test.go:28` | `CompanionEventFlagsForGrace(0xDEADBEEF)` zwraca `nil` (unknown grace ID) |
 | `TestCompanionEventFlagsForGrace_NoForbiddenFlags` | `backend/db/data/grace_companion_flags_test.go:35` | Iteruje **wszystkie** companion sets w `graceCompanionEventFlags`; sprawdza, że żaden z 9 forbidden ID nie występuje |
+| `TestSetGraceRecord`, `TestSetGraceRecordRefusesWithoutChanges` | `backend/core/grace_records_test.go` | Dodanie, aktywacja i wyzerowanie wpisu; nieznany układ albo pełna sekcja niczego nie zmienia |
+| `TestSetGraceVisited_*` | `internal/application/app_world_graces_test.go` | Flaga i wpis pozostają zgodne; już odblokowana gracja dostaje wpis bez zmiany flag |
+| `TestGraceBonfireIDs_OnePerGrace` | `backend/db/data/grace_bonfire_ids_test.go` | Jedno unikalne BonfireId dla każdej z 419 gracji |
 
 **Brak isolated testu dla**:
 
-- `SetGraceVisited` endpoint (jako całość — pushUndo + 3 mutacje + error propagation),
+- endpoint `SetGraceVisited` jako całość (pushUndo + wszystkie mutacje + error propagation),
 - `GetGraces` z różnymi `EventFlagsOffset` stanami,
 - bulk Promise.all z UI,
 - DoorFlag SET/CLEAR symmetry per‑category (catacomb vs hero_grave).
@@ -410,12 +434,12 @@ Skondensowana lista otwartych pytań:
 2. **Liczba 419 stale after patch** — brak auto‑regeneracji z `regulation.bin`.
 3. **DLC vs base game klasyfikator** — brak `IsDLCGraceID` analogu do `IsDLCMapFlag`.
 4. **DoorFlag two‑way symmetry** — gra może traktować CLEAR jako no‑op.
-5. **In‑world activation per‑category** — zweryfikowane tylko dla Church of Elleh overworld.
+5. **Lista gracji na konsoli** — sprawdzona w grze tylko na PC; układ danych w zapisach PS4 jest taki sam.
 6. **`SetGraceVisited` walidacja `graceID`** — brak `IsKnownGraceID` check przed mutacją.
 7. **Bulk Promise.all undo stack** — N snapshotów; brak per‑bulk single snapshot.
 8. **PvP module intent** — placeholder, brak udokumentowanej docelowej semantyki.
 9. **Quest progression side effects** — brak warningu pre‑mutation dla flag NPC‑progression‑critical.
-10. **Drugie wystąpienie BonfireId w NetworkManager** — empiryczna obserwacja jednego slotu; nie zweryfikowane cross‑slot / cross‑platform.
+10. **Bajt 0x09 wpisu na liście gracji** — znaczenie nieznane; gra go przelicza.
 
 ## 19. Cross‑references
 

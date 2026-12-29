@@ -1871,6 +1871,10 @@ Co może zawierać szablon:
 - `sections.quickSlots` zawiera 10 szybkich przedmiotów, 6 miejsc sakwy i 2 łzy
   Wondrous Physick. Pozycja na liście to numer miejsca, `baseItemID: 0` czyści
   miejsce, a brak listy zostawia miejsca postaci bez zmian.
+- `sections.chestSync` trzyma przełączniki autonapełniania jako dwie listy pełnych ID
+  przedmiotów, `enabled` i `disabled` (zob. spec/08 §4). Jest stosowana po
+  przedmiotach i tylko do tych, które postać ma albo dla których ma już przełącznik.
+  Resztę zgłasza jedno ostrzeżenie `chest_sync_skipped`.
 - Ekwipunek, przedmioty, układy, zaklęcia i szybkie miejsca mogą być w jednym
   szablonie.
 

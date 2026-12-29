@@ -5,8 +5,8 @@ import "testing"
 // batchSnap builds a mixed inventory + storage snapshot covering every
 // branch of SetOwnedWeaponLevels: a standard weapon, an infused standard
 // weapon, a somber weapon, a somber shield, a non-upgradeable weapon,
-// a non-weapon, and a standard weapon parked in STORAGE (which must never
-// be touched).
+// a non-weapon, and a standard weapon parked in STORAGE (which is set as
+// well).
 func batchSnap() *InventoryWorkspaceSnapshot {
 	return &InventoryWorkspaceSnapshot{
 		SessionID:      "ses-batch",
@@ -54,7 +54,7 @@ func batchSnap() *InventoryWorkspaceSnapshot {
 		},
 		StorageItems: []EditableItem{
 			{
-				// Standard weapon in STORAGE — must stay untouched.
+				// Standard weapon in STORAGE — set like the carried ones.
 				UID: "hnd:0x80800007", Source: ItemSourceOriginal, Container: ContainerStorage,
 				OriginalHandle: 0x80800007, ItemID: 0x00500002, BaseItemID: 0x00500000,
 				Name: "Stored Sword", Category: "melee_armaments", Quantity: 1,
@@ -83,9 +83,9 @@ func TestSetOwnedWeaponLevels_SetsAndSkips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetOwnedWeaponLevels: %v", err)
 	}
-	// Standard sword, infused sword, somber katana, somber shield = 4.
-	if changed != 4 {
-		t.Fatalf("changed = %d, want 4", changed)
+	// Standard sword, infused sword, somber katana, somber shield, stored sword = 5.
+	if changed != 5 {
+		t.Fatalf("changed = %d, want 5", changed)
 	}
 
 	if it := find(t, snap.InventoryItems, "hnd:0x80800001"); it.CurrentUpgrade != 25 {
@@ -110,15 +110,17 @@ func TestSetOwnedWeaponLevels_SetsAndSkips(t *testing.T) {
 		t.Errorf("infused ItemID = 0x%08X, want 0x%08X", inf.ItemID, want)
 	}
 
-	// Skipped: MaxUpgrade 0 weapon, armor, and the STORAGE weapon.
+	stored := find(t, snap.StorageItems, "hnd:0x80800007")
+	if want := uint32(0x00500000 + 25); stored.CurrentUpgrade != 25 || stored.ItemID != want {
+		t.Errorf("STORAGE weapon = +%d (0x%08X), want +25 (0x%08X)", stored.CurrentUpgrade, stored.ItemID, want)
+	}
+
+	// Skipped: MaxUpgrade 0 weapon and armor.
 	if it := find(t, snap.InventoryItems, "hnd:0x80800005"); it.CurrentUpgrade != 0 {
 		t.Errorf("MaxUpgrade=0 weapon changed to +%d", it.CurrentUpgrade)
 	}
 	if it := find(t, snap.InventoryItems, "hnd:0x90800006"); it.CurrentUpgrade != 0 {
 		t.Errorf("armor changed to +%d", it.CurrentUpgrade)
-	}
-	if it := find(t, snap.StorageItems, "hnd:0x80800007"); it.CurrentUpgrade != 2 {
-		t.Errorf("STORAGE weapon changed to +%d, want +2 (untouched)", it.CurrentUpgrade)
 	}
 }
 
@@ -132,8 +134,8 @@ func TestSetOwnedWeaponLevels_Downgrades(t *testing.T) {
 	if err != nil {
 		t.Fatalf("downgrade: %v", err)
 	}
-	if changed != 4 {
-		t.Fatalf("changed = %d, want 4", changed)
+	if changed != 5 {
+		t.Fatalf("changed = %d, want 5", changed)
 	}
 	if it := find(t, snap.InventoryItems, "hnd:0x80800001"); it.CurrentUpgrade != 3 {
 		t.Errorf("standard weapon = +%d, want +3 (downgraded)", it.CurrentUpgrade)
@@ -149,8 +151,8 @@ func TestSetOwnedWeaponLevels_Clamps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetOwnedWeaponLevels: %v", err)
 	}
-	if changed != 4 {
-		t.Fatalf("changed = %d, want 4", changed)
+	if changed != 5 {
+		t.Fatalf("changed = %d, want 5", changed)
 	}
 	if it := find(t, snap.InventoryItems, "hnd:0x80800001"); it.CurrentUpgrade != 25 {
 		t.Errorf("standard clamp = +%d, want +25", it.CurrentUpgrade)

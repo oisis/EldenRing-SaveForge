@@ -301,7 +301,7 @@ describe('CharacterTab — Set owned weapon levels', () => {
         const apply = screen.getByRole('button', {name: 'Apply Changes'});
         expect(apply).toBeDisabled();
         expect(mocks.SetOwnedWeaponLevels).not.toHaveBeenCalled();
-        expect(screen.getByTitle('Standard +25 · Special +10 · Inventory only')).toBeInTheDocument();
+        expect(screen.getByTitle('Standard +25 · Special +10 · Inventory and Storage')).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole('checkbox', {name: 'Set all weapons levels'}));
         expect(apply).toBeEnabled();
@@ -320,6 +320,32 @@ describe('CharacterTab — Set owned weapon levels', () => {
             expect(mocks.SetOwnedWeaponLevels).toHaveBeenCalledWith(2, 25, 10),
         );
         await waitFor(() => expect(onMutate).toHaveBeenCalled());
+    });
+});
+
+describe('CharacterTab — Save Add Settings', () => {
+    const settings = {
+        upgrade25: 12, upgrade10: 4, infuseOffset: 0, upgradeAsh: 7,
+        talismansHighestOnly: false, includeAshenCapital: false,
+    } as never;
+
+    async function renderSettings(saved: boolean, onSave = vi.fn()) {
+        render(<CharacterTab charIndex={0} onMutate={vi.fn()} addSettings={settings} onAddSettingsChange={vi.fn()}
+            addSettingsSaved={saved} onAddSettingsSave={onSave} infuseTypes={[]} />);
+        const title = await screen.findByText('Add Settings');
+        if (!screen.queryByText('Talismans: highest only')) fireEvent.click(title);
+        return onSave;
+    }
+
+    it('saves the settings of this character', async () => {
+        const onSave = await renderSettings(false);
+        fireEvent.click(screen.getByRole('button', {name: 'Save'}));
+        expect(onSave).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows that nothing is left to save', async () => {
+        await renderSettings(true);
+        expect(screen.getByRole('button', {name: 'Saved'})).toBeDisabled();
     });
 });
 

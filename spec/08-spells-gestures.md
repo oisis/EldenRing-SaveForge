@@ -10,7 +10,7 @@ After the inventory comes a series of structures describing:
 1. Equipped Spells — memorized spells/incantations (attunement slots)
 2. Equipped Items — quick slots and pouch
 3. Equipped Gestures — active gestures (mapped to the gesture wheel)
-4. Acquired Projectiles — collected projectiles (variable length!)
+4. Auto-replenish list — which items refill from the chest (variable length!)
 5. Equipped Armaments & Items — additional equipment data
 6. Equipped Physics — Wonderous Physick mixtures
 
@@ -78,19 +78,27 @@ Gestures assigned to the "gesture ring" (quick access to emotes):
 
 ---
 
-## 4. Acquired Projectiles — WARNING: VARIABLE LENGTH
+## 4. Auto-replenish list — WARNING: VARIABLE LENGTH
+
+Reference editors call this section "acquired projectiles". It holds the auto-replenish switch of each item, the chest icon with an arrow in Sort Chest. Checked in game on 2026-12-29 (PC): switching one item off changed only its value here from 1 to 0, and entries written by hand showed the matching icon.
 
 ```
 ┌─────────────────────────────────┐
 │ Count (u32)                      │  4 bytes
 ├─────────────────────────────────┤
-│ Projectile entries: count × 8    │  [VARIABLE]
-│   ├── projectile_id (u32)        │
-│   └── unk (u32)                  │
+│ Entries: count × 8               │  [VARIABLE]
+│   ├── item_id (u32)              │
+│   └── enabled (u32): 1 on, 0 off │
 └─────────────────────────────────┘
 ```
 
-**This is one of the variable-length sections** — its size depends on the number of collected projectiles. All subsequent sections have shifted offsets.
+**This is one of the variable-length sections** — its size depends on the number of listed items. All subsequent sections have shifted offsets.
+
+Entries are sorted by item ID (goods with the `0x40000000` prefix, arrows and bolts with their weapon ID). The game writes an entry when the character gets the item: on for most tools, crafting materials and ammunition, off for golden runes, smithing stones and gloveworts. Items added by SaveForge have no entry. The game loads such a save, shows tools without an entry as on, and does not add the missing entries.
+
+Which items have the switch is set in the regulation: `autoReplenishType` in EquipParamGoods (offset 0x6E) and EquipParamWeapon (offset 0x197). 0 means no switch, 1 starts off and 2 starts on. An item without an entry is shown with that default. SaveForge keeps the 424 items it knows in `backend/db/data/auto_replenish.go`, read from regulation 1.17.
+
+Checked in game on 2026-12-29 (PC): a character with 410 entries, 405 of them written by SaveForge, loaded, showed the written values in the two tabs looked at (Tools and Crafting Materials), and the game saved all entries unchanged.
 
 ---
 
@@ -149,7 +157,11 @@ A separate section (not to be confused with Equipped Gestures!) — the full lis
 | — | — | 218 | The Ring (Co-op variant) |
 | — | — | 254 | None (empty slot) |
 
-**Gesture unlock** is controlled by Event Flags (range 60800–60849).
+The IDs above are the locked form. In the list, an even ID is a locked gesture and the next odd ID is the same gesture unlocked (216 → 217). An empty entry is `0xFFFFFFFE`. Quick slots hold the even ID.
+
+**Gesture unlock** is controlled by Event Flags (range 60800–60850).
+
+The Ring exists twice: 217 comes with the pre-order (flag 60849), 219 is earned in the game (flag 60850). A character must not get 219 from SaveForge when it already has 217. The repair scan reports the pair as `duplicate_ring_gesture` when flag 60850 is not set, and the repair locks 219 again.
 
 ---
 
@@ -157,7 +169,7 @@ A separate section (not to be confused with Equipped Gestures!) — the full lis
 
 - **Spells**: Changing SpellID in an equipped slot = immediate spell change. No need to add to inventory.
 - **Quick Slots/Pouch**: Changing the Item ID = changes the slot's item. The item must exist in inventory.
-- **Acquired Projectiles**: Variable length — changing count shifts everything that follows in the file.
+- **Auto-replenish list**: Variable length — changing count shifts everything that follows in the file. `core.SetAutoReplenish` changes the values, inserts missing entries in ID order and takes the space from the unused bytes before the DLC block.
 - **Gestures**: Gesture IDs must be valid (from the table above). Invalid IDs may crash the game.
 - **Physics**: Crystal Tear IDs from GoodsParam. Invalid IDs = crash.
 - **14 spell slots**: This is the cap regardless of Mind — the game simply will not let you equip if you have too few memory slots.

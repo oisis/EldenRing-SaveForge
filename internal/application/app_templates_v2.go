@@ -162,6 +162,12 @@ func (a *App) buildAndValidateTemplateV2FromCharacter(charIndex int, selectionJS
 			return nil, "", nil, err
 		}
 	}
+	var chestSync *templates.ChestSyncSection
+	if selection.ChestSync.HasAny() {
+		if chestSync, err = buildChestSyncFromSlot(slot, charVM); err != nil {
+			return nil, "", nil, err
+		}
+	}
 	tags := opts.Tags
 	if tags == nil {
 		tags = []string{}
@@ -183,6 +189,7 @@ func (a *App) buildAndValidateTemplateV2FromCharacter(charIndex int, selectionJS
 		EquippedSpellsRaw:   equippedSpellsRaw,
 		EquippedSpellsLimit: equippedSpellsLimit,
 		QuickSlots:          quickSlots,
+		ChestSync:           chestSync,
 		Selection:           selection,
 	})
 	if err != nil {

@@ -1,13 +1,14 @@
 import {useEffect, useState, useMemo, useRef, useDeferredValue} from 'react';
 import toast from '../lib/toast';
 import {useVirtualizer} from '@tanstack/react-virtual';
-import {GetCharacter, SaveCharacter, RemoveItemRecordsFromCharacter, GetItemDetail} from '../../wailsjs/go/main/App';
+import {GetCharacter, SaveCharacter, RemoveItemRecordsFromCharacter, GetItemDetail, SetChestSync} from '../../wailsjs/go/main/App';
 import {vm, db, editor} from '../../wailsjs/go/models';
 import {CategorySelect} from './CategorySelect';
 import {RiskBadge} from './RiskBadge';
 import {useFavorites} from '../state/favorites';
 import {ItemDetailPanel} from './ItemDetailPanel';
 import {ItemCapacityBadge} from './ItemCapacityBadge';
+import {ChestSyncIcon} from './ChestSyncIcon';
 import {useInventoryWorkspace, type ContainerKind} from '../hooks/useInventoryWorkspace';
 import {WeaponEditModal} from './WeaponEditModal';
 import {adaptForWeaponModal} from './weaponPatch';
@@ -51,11 +52,13 @@ interface InventoryTabProps {
     category: string;
     setCategory: (value: string) => void;
     onMutate?: () => void;
+    // Chest sync changes no item record, so the open workspace stays valid.
+    onChestSyncChange?: () => void;
     showOnlyFavorites?: boolean;
     onToggleFavorites?: () => void;
 }
 
-export function InventoryTab({ charIndex, inventoryVersion, saveLoadKey, templateApplyRevision, columnVisibility, showFlaggedItems, category, setCategory, onMutate, showOnlyFavorites = false, onToggleFavorites }: InventoryTabProps) {
+export function InventoryTab({ charIndex, inventoryVersion, saveLoadKey, templateApplyRevision, columnVisibility, showFlaggedItems, category, setCategory, onMutate, onChestSyncChange, showOnlyFavorites = false, onToggleFavorites }: InventoryTabProps) {
     const {isFav, toggle: toggleFav} = useFavorites();
     const [search, setSearch] = useState('');
     const [subCategory, setSubCategory] = useState('all');
@@ -84,6 +87,7 @@ export function InventoryTab({ charIndex, inventoryVersion, saveLoadKey, templat
     const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
     const [removeModal, setRemoveModal] = useState<{records: RecordRef[], names: string[]} | null>(null);
     const [isRemoving, setIsRemoving] = useState(false);
+    const [isSyncing, setIsSyncing] = useState(false);
     const [brokenIcons, setBrokenIcons] = useState<Set<string>>(new Set());
     const [detailItem, setDetailItem] = useState<db.ItemEntry | null>(null);
     const [hoverTooltip, setHoverTooltip] = useState<{name: string, path: string, x: number, y: number} | null>(null);
@@ -393,6 +397,52 @@ export function InventoryTab({ charIndex, inventoryVersion, saveLoadKey, templat
         return all;
     }, [charInventory, charStorage, charAttachedItems, useTechnicalCapsMode]);
 
+    // Chest sync per item ID, only for items the game can refill from the chest.
+    const chestSync = useMemo(() => {
+        const result = new Map<number, boolean>();
+        for (const item of [...charInventory, ...charStorage]) {
+            if (item.chestSync !== undefined) result.set(item.id, item.chestSync);
+        }
+        return result;
+    }, [charInventory, charStorage]);
+
+    const applyChestSync = async (itemIDs: number[], enabled: boolean) => {
+        if (isSyncing) return;
+        setIsSyncing(true);
+        try {
+            await SetChestSync(charIndex, itemIDs, enabled);
+            const char = await GetCharacter(charIndex);
+            setCharInventory(char?.inventory || []);
+            setCharStorage(char?.storage || []);
+            setCharAttachedItems(char?.attachedItems || []);
+            onChestSyncChange?.();
+        } catch (err) {
+            toast.error('Chest sync failed: ' + err);
+        } finally {
+            setIsSyncing(false);
+        }
+    };
+
+    const chestSyncButton = (item: {id: number; name: string}, className: string, iconClassName: string) => {
+        const enabled = chestSync.get(item.id);
+        if (enabled === undefined) return null;
+        return (
+            <button
+                type="button"
+                onClick={e => { e.stopPropagation(); applyChestSync([item.id], !enabled); }}
+                disabled={isSyncing}
+                aria-pressed={enabled}
+                aria-label={`Chest sync: ${item.name}`}
+                title={enabled
+                    ? 'Chest sync is on: the game refills this item from the chest. Click to turn off.'
+                    : 'Chest sync is off. Click to let the game refill this item from the chest.'}
+                className={`p-0.5 transition-all hover:scale-125 disabled:opacity-50 ${className}`}
+            >
+                <ChestSyncIcon enabled={enabled} className={iconClassName} />
+            </button>
+        );
+    };
+
     const handleImageError = (iconPath: string) => {
         setBrokenIcons(prev => new Set(prev).add(iconPath));
     };
@@ -489,6 +539,10 @@ export function InventoryTab({ charIndex, inventoryVersion, saveLoadKey, templat
             item.id.toString(16).toLowerCase().includes(q);
     })), [mergedOwnedItems, deferredSearch, category, subCategory, sortCol, sortDir, showFlaggedItems, showOnlyFavorites, isFav]);
     const selectableOwnedCount = useMemo(() => filteredOwnedItems.filter(item => !item.readOnly).length, [filteredOwnedItems]);
+
+    const syncableIDs = filteredOwnedItems.filter(item => chestSync.has(item.id)).map(item => item.id);
+    const syncedCount = syncableIDs.filter(id => chestSync.get(id)).length;
+    const allSynced = syncableIDs.length > 0 && syncedCount === syncableIDs.length;
 
     // Owned count scoped to the selected category/subcategory — derived from
     // mergedOwnedItems (not filtered) so text search never affects it.
@@ -692,6 +746,19 @@ export function InventoryTab({ charIndex, inventoryVersion, saveLoadKey, templat
                 <div className="flex-1" />
 
                 <div className="flex items-center gap-1 shrink-0">
+                    {syncableIDs.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => applyChestSync(syncableIDs, !allSynced)}
+                            disabled={isSyncing}
+                            aria-pressed={allSynced}
+                            aria-label="Chest sync for all listed items"
+                            title={`Chest sync is on for ${syncedCount} of ${syncableIDs.length} listed items. Click to turn it ${allSynced ? 'off' : 'on'} for all of them.`}
+                            className="p-1.5 rounded transition-all hover:bg-muted/50 disabled:opacity-50"
+                        >
+                            <ChestSyncIcon enabled={allSynced} className="w-5 h-5" />
+                        </button>
+                    )}
                     {onToggleFavorites && (
                         <>
                             <button
@@ -764,6 +831,7 @@ export function InventoryTab({ charIndex, inventoryVersion, saveLoadKey, templat
                                                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
                                                 </svg>
                                             </button>
+                                            {chestSyncButton(item, 'absolute top-7 right-2 z-10', 'w-3.5 h-3.5')}
                                             {!item.readOnly && (
                                                 <button onClick={() => toggleSelect(key)} className="absolute top-2 left-2 z-10">
                                                     <div className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${selectedKeys.has(key) ? 'bg-red-500 border-red-500' : 'bg-muted/30 border-border hover:border-red-400/50'}`}>
@@ -905,11 +973,14 @@ export function InventoryTab({ charIndex, inventoryVersion, saveLoadKey, templat
                                             )}
                                         </td>
                                         <td className="px-1 text-center">
-                                            <button onClick={e => { e.stopPropagation(); toggleFav(item.id); }} className="p-0.5 transition-all hover:scale-125">
-                                                <svg className={`w-4 h-4 ${isFav(item.id) ? 'text-amber-500 fill-amber-500' : 'text-muted-foreground/20 fill-none hover:text-amber-500/50'}`} stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
-                                                </svg>
-                                            </button>
+                                            <div className="flex flex-col items-center gap-1">
+                                                <button onClick={e => { e.stopPropagation(); toggleFav(item.id); }} className="p-0.5 transition-all hover:scale-125">
+                                                    <svg className={`w-4 h-4 ${isFav(item.id) ? 'text-amber-500 fill-amber-500' : 'text-muted-foreground/20 fill-none hover:text-amber-500/50'}`} stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                                                    </svg>
+                                                </button>
+                                                {chestSyncButton(item, '', 'w-4 h-4')}
+                                            </div>
                                         </td>
                                         {showWeaponColumns && (
                                             <td className="px-1 text-center">

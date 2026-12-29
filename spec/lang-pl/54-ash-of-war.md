@@ -102,6 +102,8 @@ Binary layout opisany w [03-gaitem-map](03-gaitem-map.md). Tu tylko AoW-specific
 
 Relacja jest **handle-based**: weapon GaItem referuje przypięty gem przez handle, nie przez ItemID. Ten sam ItemID może mieć wiele osobnych kopii (różne handle) — każda fizycznie istnieje w `slot.GaItems` (np. dropy ze skarabeuszy, Lost Ashes of War).
 
+**Przypięty** gem nie ma rekordu w Inventory ani Storage. W natywnych zapisach mają go tylko wolne gemy. Jeśli przypięty gem zachowa rekord, gra pokazuje go jako wolny, a wybranie go dla innej broni zdejmuje go z pierwszej (sprawdzone w grze 2026-12-29). Dlatego każda ścieżka, która nadaje broni AoW po ItemID, musi utworzyć nowy GaItem (`PatchWeaponAoW`) i nie może przypinać gemu z ekwipunku. Skan naprawczy zgłasza taki pozostawiony rekord jako `mounted_aow_record`; naprawa usuwa rekord, a gem zostaje na broni.
+
 ```
 weapon GaItem (21B)               AoW GaItem (8B)
 +------+-------------+      +---->+--------+--------+

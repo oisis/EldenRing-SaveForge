@@ -4,6 +4,85 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### feat(items): change chest sync in SaveForge
+
+The game can refill carried items from the chest when you rest. You switch it per item in
+Sort Chest, where a blue chest icon means on and a grey one means off. The same icon is
+now in Game Items > Inventory, under the star of each item that has the switch. Click it
+to turn the switch on or off. The chest icon at the top, next to the star, changes every
+item in the list, so pick a category first to change only Tools, Crafting Materials,
+Bolstering Materials or Arrows / Bolts. It is blue when all of them are on.
+
+Build templates can carry these switches with the new Chest sync checkbox. A template
+without them changes none. SaveForge leaves the switches alone until you change one or
+apply a template that has them.
+
+Checked in the game on PC. Not verified: a console.
+
+### fix(world): unlocked Sites of Grace no longer ask to be activated
+
+A grace unlocked in SaveForge worked for fast travel, but the game showed "Touch grace"
+on the first visit. It now behaves like a grace found in the game: you can rest at it at
+once.
+
+For a save that was unlocked with an older version, open World and use Unlock All again.
+It adds the missing data to graces that are already unlocked and leaves their doors and
+quest flags alone.
+
+Checked in the game on PC. Not verified: a console.
+
+### fix(templates): an Ash of War stays on its weapon
+
+After a build template was applied, the game could list an Ash of War as free although it
+was already on a weapon. Choosing it for another weapon took it off the first one. Each
+weapon from a template now gets its own copy, and the copies in the inventory stay free.
+
+A save changed by a template in an earlier version can be repaired. Open it, and the
+Repair Issues window lists the affected records. Repair selected removes them, and each
+Ash of War stays on its weapon.
+
+Checked in the game on PC, also with a repaired save. Not verified: a console.
+
+### fix(world): The Ring gesture is no longer added twice
+
+The game has two copies of The Ring gesture, one from the pre-order and one earned in the
+game. Unlock All added the second copy to characters that already had the first, so the
+gesture was listed twice. The second copy is now skipped.
+
+For a save that already has both, open it and use Repair selected in the Repair Issues
+window. It removes the copy that SaveForge added.
+
+Checked on copies of an affected PS4 save. Not verified: a console.
+
+### fix(character): Add Settings belong to the character
+
+Weapon +25, Weapon +10 and Spirit Ash levels were remembered per slot number, so a newly
+opened save showed the levels of a character from another save. They are now read from the
+items of the character you opened.
+
+The new Save button in Add Settings keeps your own choice for that character. It is used
+again the next time you open a save with it.
+
+### fix(character): Set all weapons levels includes the chest
+
+The option changed only the weapons you carry, so weapons in the chest kept their old
+level. It now sets every weapon in Inventory and Storage. Affinities and Ashes of War stay
+as they are.
+
+It also failed with "close the inventory edit session" for a character you had opened in
+Game Items before switching to another one. The Save button in Add Settings now applies
+the option when it is ticked, the same as Apply Changes.
+
+### change(advanced): Super Merchant is hidden
+
+The Super Merchant tab is turned off for now. Shop changes already saved in a file stay
+there.
+
+### fix(ui): copy and delete icons in the character list are always visible
+
+They appeared only while the pointer was over a character, so they were easy to miss,
+most of all in the Dark and Elden Ring themes.
+
 ### feat(regulation): open three Advanced tabs for PC saves
 
 Player Colours, Quality of Life and Online World can now be changed in PC saves too.

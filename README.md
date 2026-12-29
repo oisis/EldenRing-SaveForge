@@ -140,6 +140,7 @@ Playing online with an edited save can get your account banned. SaveForge starts
 **Inventory & Item Database**
 - Large item database with icons, search, categories, favorites, grid/list views, and item detail panels
 - Add items to inventory and storage with capacity preflight and platform-aware save writing
+- Chest sync per item, as in the game's Sort Chest, with one icon to change all listed items
 - Equipment inventory, storage box, weapon edit workflow, transfer/remove/reorder actions, and sort-order tools
 - Per-item conservative caps in Safe profile and regulation-backed technical caps in Expanded Limits / Chaos
 - Owned/max counts, inventory/storage capacity bars, and safeguards for stackable key items, talismans, arrows, containers, and game-managed unlock items
@@ -174,7 +175,7 @@ Playing online with an edited save can get your account banned. SaveForge starts
 **Templates**
 - Global Templates library for reusable build templates
 - Create templates from the loaded character: the whole character, only the inventory, only the storage, or the equipped build
-- Templates keep item order, upgrades, affinities, Ashes of War, equipment, spells and quick slots
+- Templates keep item order, upgrades, affinities, Ashes of War, equipment, spells, quick slots and chest sync
 - Preview, apply, rename, delete, rebuild library index, and export templates
 - Public YAML import from file or HTTPS URL with preview before saving or applying
 - Apply to any character in one undoable step, either adding missing items or replacing the inventory and storage, with warnings for skipped entries

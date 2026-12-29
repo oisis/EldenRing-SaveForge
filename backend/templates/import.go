@@ -121,6 +121,11 @@ type ImportPreviewSummary struct {
 	// QuickSlotsCount is the number of occupied Quick Item, Pouch and Physick
 	// slots in sections.quickSlots.
 	QuickSlotsCount int `json:"quickSlotsCount,omitempty"`
+
+	// ChestSyncEnabled and ChestSyncDisabled count the items in the two lists of
+	// sections.chestSync.
+	ChestSyncEnabled  int `json:"chestSyncEnabled,omitempty"`
+	ChestSyncDisabled int `json:"chestSyncDisabled,omitempty"`
 }
 
 // Issue codes — stable strings. UI surfaces and tests assert on these.
@@ -272,6 +277,9 @@ const (
 	IssueCodeItemNotApplied       = "item_not_applied"
 	IssueCodeItemQuantityTrimmed  = "item_quantity_trimmed"
 	IssueCodeQuickSlotItemMissing = "quick_slot_item_missing"
+	// IssueCodeChestSyncSkipped counts the chest sync entries for items the
+	// character does not have.
+	IssueCodeChestSyncSkipped = "chest_sync_skipped"
 	// IssueCodeEquippedItemRemoved — a replace removed an equipped item the
 	// template does not list, so its slot is empty.
 	IssueCodeEquippedItemRemoved = "equipped_item_removed"
@@ -415,6 +423,9 @@ func PreviewBuildTemplateImport(tpl *BuildTemplate, opts ImportPreviewOptions) I
 	rep.Summary.EquipmentSlotsPresent = equipmentSlotsPresent(tpl.Sections.Equipment)
 	rep.Summary.SpellSlotsPresent = spellSlotsPresent(tpl.Sections.Spells)
 	rep.Summary.QuickSlotsCount = quickSlotsPresent(tpl.Sections.QuickSlots)
+	if sync := tpl.Sections.ChestSync; sync != nil {
+		rep.Summary.ChestSyncEnabled, rep.Summary.ChestSyncDisabled = len(sync.Enabled), len(sync.Disabled)
+	}
 	if tpl.Sections.Items != nil {
 		rep.Summary.ItemsEntries = len(tpl.Sections.Items.Entries)
 	}
@@ -760,6 +771,9 @@ func selectedSectionsForTemplate(tpl *BuildTemplate) []string {
 	}
 	if tpl.Selection.QuickSlots.HasAny() {
 		out = append(out, "quickSlots")
+	}
+	if tpl.Selection.ChestSync.HasAny() {
+		out = append(out, "chestSync")
 	}
 	return out
 }

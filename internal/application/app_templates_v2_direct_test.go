@@ -316,6 +316,92 @@ func TestDirectApply_WeaponCarriesItsAshOfWarAndLevelOverride(t *testing.T) {
 	}
 }
 
+// directAshOfWarTemplate holds one longsword with Lion's Claw.
+func directAshOfWarTemplate(t *testing.T) string {
+	t.Helper()
+	aow := directTestLionsClaw
+	tpl := templates.BuildTemplate{Schema: templates.SchemaKey, Version: 2, CreatedAt: "2026-01-01T00:00:00Z",
+		Selection: &templates.TemplateSelection{Items: &templates.SectionSelection{All: true}}}
+	tpl.Sections.Items = &templates.ItemsSection{Entries: []templates.TemplateItemEntryV2{{
+		EntryID: "a", ItemID: directTestLongsword, Category: templates.ItemCategoryMeleeArmaments, Quantity: 1,
+		Location: "inventory", InfusionName: "Heavy", AshOfWarItemID: &aow,
+	}}}
+	raw, err := json.Marshal(tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// The game keeps no inventory record for a mounted Ash of War. With one, it
+// offers the same instance as free and takes it off the first weapon.
+func TestDirectApply_MountedAshOfWarHasNoInventoryRecord(t *testing.T) {
+	app := directTemplateApp(t)
+	directAdd(t, app, directTestLionsClaw, 0, 1, 1)
+	slot := &app.save.Slots[0]
+	recorded := func() map[uint32]bool {
+		m := make(map[uint32]bool)
+		for _, items := range [][]core.InventoryItem{slot.Inventory.CommonItems, slot.Storage.CommonItems} {
+			for _, it := range items {
+				if it.GaItemHandle&core.GaHandleTypeMask == core.ItemTypeAow {
+					m[it.GaItemHandle] = true
+				}
+			}
+		}
+		return m
+	}
+	owned := recorded()
+	if len(owned) != 2 {
+		t.Fatalf("got %d Ash of War records before the apply, want 2", len(owned))
+	}
+
+	if res := directApply(t, app, directAshOfWarTemplate(t), ApplyTemplateV2Options{}); !res.Applied {
+		t.Fatalf("not applied: %+v", res.Preview.Errors)
+	}
+	after, mounted := recorded(), 0
+	for _, g := range slot.GaItems {
+		if g.IsEmpty() || g.Handle&core.GaHandleTypeMask != core.ItemTypeWeapon || g.AoWGaItemHandle == 0 {
+			continue
+		}
+		mounted++
+		if after[g.AoWGaItemHandle] {
+			t.Errorf("mounted Ash of War 0x%08X still has an inventory record", g.AoWGaItemHandle)
+		}
+	}
+	if mounted != 1 {
+		t.Errorf("got %d weapons with an Ash of War, want 1", mounted)
+	}
+	for handle := range owned {
+		if !after[handle] {
+			t.Errorf("the free copy 0x%08X is gone", handle)
+		}
+	}
+}
+
+// The weapon and its Ash of War need one item instance each.
+func TestDirectApply_AshOfWarInstanceCountsTowardsCapacity(t *testing.T) {
+	for _, tt := range []struct {
+		free    int
+		applied bool
+	}{{1, false}, {2, true}} {
+		app := directTemplateApp(t)
+		slot := &app.save.Slots[0]
+		empty := 0
+		for i := range slot.GaItems {
+			if !slot.GaItems[i].IsEmpty() {
+				continue
+			}
+			if empty++; empty > tt.free {
+				slot.GaItems[i] = core.GaItemFull{Handle: core.ItemTypeAow | 0x800000 | uint32(i), ItemID: directTestLionsClaw}
+			}
+		}
+		res := directApply(t, app, directAshOfWarTemplate(t), ApplyTemplateV2Options{})
+		if res.Applied != tt.applied {
+			t.Errorf("%d free instances: applied=%v, want %v (%+v)", tt.free, res.Applied, tt.applied, res.Preview.Errors)
+		}
+	}
+}
+
 func TestDirectApply_SortOrderSession(t *testing.T) {
 	source := directTemplateApp(t)
 	directAdd(t, source, directTestDagger, 0, 1, 0)

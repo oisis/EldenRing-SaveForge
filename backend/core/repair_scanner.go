@@ -32,10 +32,16 @@ const (
 	// compatibility but is no longer emitted as an aggregate issue —
 	// pass-through is a write strategy, not a defect. Per-record resolution
 	// status is reported via the coverage model instead.
-	RepairCodePassThroughRecords        = "pass_through_records"
-	RepairCodeCurrentAoWMissing         = "current_aow_missing"
-	RepairCodeCurrentAoWShared          = "current_aow_shared"
-	RepairCodeCurrentAoWNonAoWCategory  = "current_aow_non_aow_category"
+	RepairCodePassThroughRecords       = "pass_through_records"
+	RepairCodeCurrentAoWMissing        = "current_aow_missing"
+	RepairCodeCurrentAoWShared         = "current_aow_shared"
+	RepairCodeCurrentAoWNonAoWCategory = "current_aow_non_aow_category"
+	// RepairCodeMountedAoWRecord flags an Ash of War that is on a weapon and still
+	// has an Inventory or Storage record. The game keeps no record for a mounted
+	// Ash of War. It lists such a copy as free and takes it off the weapon when the
+	// player picks it for another one. Build templates applied by versions before
+	// this check could leave that state behind.
+	RepairCodeMountedAoWRecord          = "mounted_aow_record"
 	RepairCodeDuplicateAcquisitionIndex = "duplicate_acquisition_index"
 	RepairCodeStatsFormula              = "stats_formula"
 	// RepairCodeContainerOveruse is a REPORT-ONLY aggregate: the total quantity
@@ -59,6 +65,9 @@ const (
 	// hang forever on load. The rule lives in TorrentDeadButActive, shared with
 	// DiagnoseSaveCorruption.
 	RepairCodeTorrentDeadActive = "torrent_dead_active"
+	// RepairCodeDuplicateRingGesture flags a second copy of The Ring gesture that
+	// the editor added. The rule lives in DuplicateRingGesture.
+	RepairCodeDuplicateRingGesture = "duplicate_ring_gesture"
 )
 
 // Repair action identifiers — proposed by the scanner, executed by the apply endpoint.
@@ -76,6 +85,8 @@ const (
 	// RepairActionFixTorrentState moves RideGameData.State from ACTIVE to DEAD
 	// on a slot in the HP=0 + ACTIVE freeze condition. It writes nothing else.
 	RepairActionFixTorrentState = "fix_torrent_state"
+	// RepairActionRemoveRingCopy locks the added copy and keeps the pre-order one.
+	RepairActionRemoveRingCopy = "remove_ring_copy"
 )
 
 const (
@@ -168,6 +179,7 @@ func scanRepairIssuesFrom(slotIndex int, slot *SaveSlot, records []ResolvedRecor
 	out = append(out, scanStatsRepairIssues(slotIndex, slot)...)
 	out = append(out, scanPhysicalGaItemHandleIssues(slotIndex, slot)...)
 	out = append(out, scanTorrentRepairIssues(slotIndex, slot)...)
+	out = append(out, scanGestureRepairIssues(slotIndex, slot)...)
 	return out, structuralChecked, categoryChecked
 }
 
@@ -219,6 +231,22 @@ func scanTorrentRepairIssues(slotIndex int, slot *SaveSlot) []RepairIssue {
 		repairSeverityError,
 		[]string{RepairActionFixTorrentState},
 		RepairActionFixTorrentState, "")}
+}
+
+// scanGestureRepairIssues reports the duplicate of The Ring. Like the Torrent
+// issue it is slot-scoped, and the repair re-verifies the condition itself.
+func scanGestureRepairIssues(slotIndex int, slot *SaveSlot) []RepairIssue {
+	if !DuplicateRingGesture(slot) {
+		return nil
+	}
+	key := IssueKey{Slot: slotIndex, Domain: repairDomainWorld, Code: RepairCodeDuplicateRingGesture,
+		Scope: repairScopeWorld, Row: -1,
+		Field: "gesture", Value: fmt.Sprintf("%d", data.GestureRingCoop)}
+	return []RepairIssue{mkIssue(key,
+		"The character has The Ring gesture twice: the pre-order one and an added copy. Removing the copy keeps the pre-order one.",
+		repairSeverityWarning,
+		[]string{RepairActionRemoveRingCopy},
+		RepairActionRemoveRingCopy, "")}
 }
 
 // ---- helpers ----------------------------------------------------------------
@@ -659,6 +687,36 @@ func scanAoWRepairIssues(slotIndex int, slot *SaveSlot) []RepairIssue {
 					[]string{RepairActionClearAoW},
 					RepairActionClearAoW, fp))
 			}
+		}
+	}
+
+	// mounted_aow_record: only for weapons the character owns. The Ash of War of a
+	// weapon without a record would be lost together with its own record.
+	mountedOn := make(map[uint32]uint32) // aowHandle → weaponHandle
+	for _, sec := range sections {
+		for _, item := range sec.items {
+			if aowHandle, ok := weaponAoWRefs[item.GaItemHandle]; ok {
+				mountedOn[aowHandle] = item.GaItemHandle
+			}
+		}
+	}
+	for _, sec := range sections {
+		// Last row first: removing a Storage record moves up the rows after it.
+		for row := len(sec.items) - 1; row >= 0; row-- {
+			item := sec.items[row]
+			weapon, mounted := mountedOn[item.GaItemHandle]
+			if !mounted || item.GaItemHandle&GaHandleTypeMask != ItemTypeAow {
+				continue
+			}
+			key := IssueKey{Slot: slotIndex, Domain: repairDomainInventory, Code: RepairCodeMountedAoWRecord,
+				Scope: sec.scope, Row: row, Handle: item.GaItemHandle,
+				Field: "weapon", Value: fmt.Sprintf("0x%08X", weapon)}
+			out = append(out, mkIssue(key,
+				fmt.Sprintf("AoW 0x%08X is on weapon 0x%08X but is also listed as free, so the game can take it off that weapon. Removing the record keeps it on the weapon.",
+					item.GaItemHandle, weapon),
+				repairSeverityWarning,
+				[]string{RepairActionRemoveRecord},
+				RepairActionRemoveRecord, fingerprintInventoryItem(item)))
 		}
 	}
 	return out

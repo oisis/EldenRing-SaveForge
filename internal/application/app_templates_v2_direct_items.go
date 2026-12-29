@@ -589,7 +589,12 @@ func (d *directTemplateApply) addMissing(wants []templateWant) (added, ok bool, 
 	if len(plan.batch)+len(plan.items)+len(plan.usedContainers)+len(unlocks) == 0 {
 		return false, true, nil
 	}
-	if capacity := core.CheckAddCapacity(d.slot, plan.batch); !capacity.CanFitAll {
+	capacity := core.CheckAddCapacity(d.slot, plan.batch)
+	capacity.NeededGaItems += len(links)
+	if capacity.CanFitAll && capacity.NeededGaItems > capacity.FreeGaItems {
+		capacity.CanFitAll, capacity.CapHit = false, "gaitem_full"
+	}
+	if !capacity.CanFitAll {
 		ok, err := d.rejectItems("the items do not fit (%s): inventory needs %d of %d free, storage %d of %d, item instances %d of %d",
 			capacity.CapHit, capacity.NeededInv, capacity.FreeInv, capacity.NeededStorage, capacity.FreeStorage, capacity.NeededGaItems, capacity.FreeGaItems)
 		d.result = ApplyTemplateV2Result{CharIndex: d.charIdx}
@@ -624,7 +629,11 @@ func (d *directTemplateApply) addMissing(wants []templateWant) (added, ok bool, 
 			return false, false, fmt.Errorf("weapon 0x%08X was not created", link.weaponID)
 		}
 		newWeapons[link.weaponID] = handles[1:]
-		if err := mountAshOfWar(d.slot, handles[0], link.aow, before); err != nil {
+		// Every weapon gets its own instance. A mounted Ash of War has no
+		// inventory record in the game: mounting a copy the character already
+		// holds would leave its record behind, and the game would offer that
+		// copy as free and take it off this weapon.
+		if err := core.PatchWeaponAoW(d.slot, handles[0], link.aow); err != nil {
 			return false, false, err
 		}
 	}
@@ -635,35 +644,6 @@ func (d *directTemplateApply) addMissing(wants []templateWant) (added, ok bool, 
 		d.result.InventoryItemsApplied++
 	}
 	return true, true, nil
-}
-
-// mountAshOfWar puts an Ash of War on a weapon the way the game does: the weapon
-// refers to an Ash of War the character owns. A copy added by this apply is
-// preferred over one the player already had. When every copy is in use a new
-// instance is created, as the weapon editor does.
-func mountAshOfWar(slot *core.SaveSlot, weapon, aow uint32, before map[uint32]bool) error {
-	used := make(map[uint32]bool)
-	for _, g := range slot.GaItems {
-		if !g.IsEmpty() && g.Handle&core.GaHandleTypeMask == core.ItemTypeWeapon {
-			used[g.AoWGaItemHandle] = true
-		}
-	}
-	free := uint32(0)
-	for _, g := range slot.GaItems {
-		if g.IsEmpty() || g.Handle&core.GaHandleTypeMask != core.ItemTypeAow || g.ItemID != aow || used[g.Handle] {
-			continue
-		}
-		if !before[g.Handle] {
-			return core.PatchWeaponAoWHandle(slot, weapon, g.Handle)
-		}
-		if free == 0 {
-			free = g.Handle
-		}
-	}
-	if free != 0 {
-		return core.PatchWeaponAoWHandle(slot, weapon, free)
-	}
-	return core.PatchWeaponAoW(slot, weapon, aow)
 }
 
 // isWorldUnlockItem reports key items that belong to a world flag and are

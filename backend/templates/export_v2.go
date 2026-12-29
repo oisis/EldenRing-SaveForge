@@ -102,6 +102,9 @@ type ExportV2Options struct {
 	// QuickSlots is the source for sections.quickSlots, already in schema shape.
 	QuickSlots *QuickSlotsSection
 
+	// ChestSync is the source for sections.chestSync, already in schema shape.
+	ChestSync *ChestSyncSection
+
 	Selection *TemplateSelection
 }
 
@@ -151,6 +154,9 @@ func BuildV2TemplateWithReport(opts ExportV2Options) (*BuildTemplate, *ItemsExpo
 	}
 	if opts.Selection.QuickSlots.HasAny() && opts.QuickSlots == nil {
 		return nil, nil, fmt.Errorf("BuildV2Template: selection.quickSlots is selected but no QuickSlots source was provided")
+	}
+	if opts.Selection.ChestSync.HasAny() && opts.ChestSync == nil {
+		return nil, nil, fmt.Errorf("BuildV2Template: selection.chestSync is selected but no ChestSync source was provided")
 	}
 	if opts.Selection.Items.HasAny() && opts.ItemsSource == nil {
 		return nil, nil, fmt.Errorf("BuildV2Template: selection.items is selected but no ItemsSource was provided")
@@ -232,6 +238,11 @@ func BuildV2TemplateWithReport(opts ExportV2Options) (*BuildTemplate, *ItemsExpo
 	if opts.Selection.QuickSlots.HasAny() {
 		outSections.QuickSlots = opts.QuickSlots
 		outSelection.QuickSlots = &SectionSelection{All: true}
+	}
+
+	if opts.Selection.ChestSync.HasAny() {
+		outSections.ChestSync = opts.ChestSync
+		outSelection.ChestSync = &SectionSelection{All: true}
 	}
 
 	var itemsReport *ItemsExportReport

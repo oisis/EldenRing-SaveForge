@@ -10,7 +10,7 @@ Po inwentarzu następuje seria struktur opisujących:
 1. Equipped Spells — zapamiętane zaklęcia/inkantacje (attunement slots)
 2. Equipped Items — quick slots i pouch
 3. Equipped Gestures — aktywne gesty (przypisane do kółka)
-4. Acquired Projectiles — zebrane pociski (zmienna długość!)
+4. Lista autonapełniania — które przedmioty uzupełniają się ze skrzyni (zmienna długość!)
 5. Equipped Armaments & Items — dodatkowe dane ekwipunku
 6. Equipped Physics — mieszanki Wonderous Physick
 
@@ -78,19 +78,27 @@ Gesty przypisane do "gesture ring" (szybki dostęp do emotes):
 
 ---
 
-## 4. Acquired Projectiles — UWAGA: ZMIENNA DŁUGOŚĆ
+## 4. Lista autonapełniania — UWAGA: ZMIENNA DŁUGOŚĆ
+
+Edytory referencyjne nazywają tę sekcję „acquired projectiles”. Trzyma ona przełącznik autonapełniania każdego przedmiotu, czyli ikonkę skrzyni ze strzałką w „Sortuj skrzynię”. Sprawdzone w grze 2026-12-29 (PC): wyłączenie jednego przedmiotu zmieniło tu tylko jego wartość z 1 na 0, a wpisy dodane ręcznie pokazały właściwą ikonkę.
 
 ```
 ┌─────────────────────────────────┐
 │ Count (u32)                      │  4 bytes
 ├─────────────────────────────────┤
-│ Projectile entries: count × 8    │  [VARIABLE]
-│   ├── projectile_id (u32)        │
-│   └── unk (u32)                  │
+│ Entries: count × 8               │  [VARIABLE]
+│   ├── item_id (u32)              │
+│   └── enabled (u32): 1 on, 0 off │
 └─────────────────────────────────┘
 ```
 
-**To jest jedna z sekcji zmiennej długości** — jej rozmiar zależy od liczby zebranych pocisków. Wszystkie sekcje po niej mają przesunięte offsety.
+**To jest jedna z sekcji zmiennej długości** — jej rozmiar zależy od liczby przedmiotów na liście. Wszystkie sekcje po niej mają przesunięte offsety.
+
+Wpisy są posortowane po ID przedmiotu (goods z prefiksem `0x40000000`, strzały i bełty z ID broni). Gra dodaje wpis, gdy postać zdobywa przedmiot: włączony dla większości narzędzi, materiałów do tworzenia i amunicji, wyłączony dla złotych run, kamieni kowalskich i gloveworts. Przedmioty dodane przez SaveForge nie mają wpisu. Gra wczytuje taki zapis, pokazuje narzędzia bez wpisu jako włączone i nie dopisuje brakujących wpisów.
+
+O tym, które przedmioty mają przełącznik, decyduje regulation: `autoReplenishType` w EquipParamGoods (offset 0x6E) i EquipParamWeapon (offset 0x197). 0 oznacza brak przełącznika, 1 start jako wyłączony, 2 start jako włączony. Przedmiot bez wpisu gra pokazuje z tą wartością domyślną. SaveForge trzyma 424 znane sobie przedmioty w `backend/db/data/auto_replenish.go`, odczytane z regulation 1.17.
+
+Sprawdzone w grze 2026-12-29 (PC): postać z 410 wpisami, w tym 405 zapisanymi przez SaveForge, wczytała się, w dwóch obejrzanych zakładkach (Narzędzia i Materiały do tworzenia) pokazała zapisane wartości, a gra zapisała wszystkie wpisy bez zmian.
 
 ---
 
@@ -149,7 +157,11 @@ Oddzielna sekcja (nie mylić z Equipped Gestures!) — pełna lista 64 gesture I
 | — | — | 218 | The Ring (Co-op variant) |
 | — | — | 254 | None (empty slot) |
 
-**Gesture unlock** jest kontrolowane przez Event Flags (zakres 60800–60849).
+ID powyżej to postać zablokowana. Na liście parzyste ID oznacza gest zablokowany, a następne nieparzyste ten sam gest odblokowany (216 → 217). Pusty wpis to `0xFFFFFFFE`. Szybkie sloty trzymają parzyste ID.
+
+**Gesture unlock** jest kontrolowane przez Event Flags (zakres 60800–60850).
+
+The Ring istnieje w dwóch kopiach: 217 pochodzi z preorderu (flaga 60849), 219 zdobywa się w grze (flaga 60850). SaveForge nie może dodać 219 postaci, która ma już 217. Skan naprawczy zgłasza taką parę jako `duplicate_ring_gesture`, gdy flaga 60850 nie jest ustawiona, a naprawa blokuje 219 z powrotem.
 
 ---
 
@@ -157,7 +169,7 @@ Oddzielna sekcja (nie mylić z Equipped Gestures!) — pełna lista 64 gesture I
 
 - **Spells**: Zmiana SpellID w equipped slot = natychmiastowa zmiana zaklęcia. Nie wymaga dodawania do inventory.
 - **Quick Slots/Pouch**: Zmiana Item ID = zmiana przedmiotu w slocie. Przedmiot musi istnieć w inventory.
-- **Acquired Projectiles**: Zmienna długość — zmiana count przesuwa wszystko dalej w pliku.
+- **Lista autonapełniania**: Zmienna długość — zmiana count przesuwa wszystko dalej w pliku.
 - **Gestures**: Gesture IDs muszą być prawidłowe (z tabeli powyżej). Nieprawidłowe mogą powodować crash.
 - **Physics**: Crystal Tear IDs z GoodsParam. Nieprawidłowe ID = crash.
 - **14 spell slots**: To max niezależnie od Mind — gra po prostu nie pozwala equip jeśli za mało memory slots.
