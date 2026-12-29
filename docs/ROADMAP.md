@@ -97,6 +97,7 @@
 - **Advanced → Player Colours → Your character**: seven glows or none, written with `core.PatchPlayerColour` and the role `own` → spec/57
 - PC saves can be changed in all three tabs (Player Colours, Quality of Life, Online World), with a note that the settings do not work on PC
 - PS4 saves store them as small compressed blocks with `repackRegulationSmall` (`backend/core/regulation.go`, `zstd_blocks.go`) → spec/49
+- Older settings use the same small blocks when a PS4 save is nearly full, and saves converted from PC take changes too (`repackRegulationToFit`, `rebuildGameZSTDFrame`; tests in `regulation_full_save_test.go`) → spec/49, spec/58
 - Files: `backend/core/online_world.go`, `internal/application/app_online_world.go`, `frontend/src/components/OnlineWorldTab.tsx`
 - Tests: `backend/core/online_world_test.go`, `backend/core/regulation_small_test.go`, `internal/application/app_online_world_test.go`
 - ⚠️ Partly checked on PC, offline; not on a console or in online play → spec/59

@@ -525,5 +525,5 @@ func repackTable(ud11, bnd4 []byte, first, last int) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("extract regulation: %w", err)
 	}
-	return repackRegulation(ud11, blob, bnd4, iv, dcxFormat, first, last)
+	return repackRegulationToFit(ud11, blob, bnd4, iv, dcxFormat, first, last)
 }

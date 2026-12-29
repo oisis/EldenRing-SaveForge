@@ -118,29 +118,24 @@ enemy rows too. The Torrent sliders do not.
 
 ## Space in the save
 
-The regulation has a fixed size in the save. Each edited table replaces its 64
+The regulation has a fixed size in the save. At first, each edited table replaces its 64
 KB ZSTD block with an uncompressed one, which takes about 57 KB of the 323 KB
 free in a regulation 1.17 save. `spiritColour` costs one more such block for
 `PhantomParam`, unless the player colours already changed it. `phantomFingers`
 costs about 60 KB for `EquipParamGoods`.
 
-Not everything fits at once. The Aggressive Reds network preset, all three player
-colours and every setting on this page except `phantomFingers` leave about 34 KB,
-which is too little for it. It fits, in any order, when one of these is left at its
-default from the start:
+About five of these blocks fit. A change that no longer fits is stored as [small
+compressed blocks](49-ps4-zstd-rawblock-patch.md#small-compressed-blocks), which take
+a few KB. When there is no room for those either, the uncompressed blocks of earlier
+changes are compressed first. The network preset and the player colours work the same
+way.
 
-- the network preset
-- `respawn`, `compass` and `map` together
-- `spirits`
-- the camera
-- `spiritColour` and the player colours together
+All settings of the Network, Player Colours, Quality of Life and Online World tabs
+fitted together in the orders tried on two PS4 saves and one regulation from a PC
+save. The least space left was about 9 KB.
 
-This was calculated on one 1.17 save.
-
-Restoring a default writes the original value back, but the block stays
-uncompressed, so it frees no space. To make room for `phantomFingers`, start from a
-save in which one of the groups above was never changed. When a change does not fit,
-it is refused with a message that says so.
+Restoring a default writes the original value back, but frees no space. A change that
+does not fit in any of these ways is refused with a message that says so.
 
 ## Limits
 

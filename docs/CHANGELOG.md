@@ -10,6 +10,20 @@ Player Colours, Quality of Life and Online World can now be changed in PC saves 
 The settings still work on PS4 / PS5 only, and each tab now has a note that says they
 will not work on PC.
 
+### fix(regulation): save settings when the PS4 save is almost full
+
+The camera distance, and any other setting that changes the game data, could be
+refused with "the save has no room left" after a network preset, player colours or
+other Quality of Life settings. A setting that does not fit the old way is now stored
+in a smaller form, and earlier changes are made smaller when that is needed. All
+settings now fit together in the three saves used for the check.
+
+PS4 saves converted from PC could refuse every change when the game data had been
+changed on PC before. These changes now work too.
+
+Checked by saving and loading the files again. Not verified: a console loading the
+smaller form.
+
 ## [1.10.1] - 2026-12-23
 
 ### feat(regulation): online world switches and own character colour
