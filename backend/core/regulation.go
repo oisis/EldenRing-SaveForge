@@ -599,7 +599,20 @@ func PatchNetworkParams(ud11 []byte, patch NetworkParamValues) ([]byte, error) {
 
 	firstBND4 := paramOffset + rowDataOffset + offsetSummonTimeoutTime
 	lastBND4 := paramOffset + rowDataOffset + offsetVisitorDownloadSpan + 3
-	return repackRegulation(ud11, regBlob, bnd4Data, iv, dcxFormat, firstBND4, lastBND4)
+	return repackRegulationToFit(ud11, regBlob, bnd4Data, iv, dcxFormat, firstBND4, lastBND4)
+}
+
+// repackRegulationToFit is repackRegulation with a way out of a full PS4 save.
+// Raw blocks come first, because consoles are known to load them. Each one takes
+// up to 64 KB for good, so a save holds only about five. A change that no longer
+// fits that way is stored as small compressed blocks. So is every change that
+// fails on a frame Save Forge compressed, which repackRegulationSmall can redo.
+func repackRegulationToFit(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string, firstBND4, lastBND4 int) ([]byte, error) {
+	result, err := repackRegulation(ud11, regBlob, bnd4Data, iv, dcxFormat, firstBND4, lastBND4)
+	if errors.Is(err, errRegulationNoRoom) || err != nil && hasLinkedZSTDBlocks(regBlob, dcxFormat) {
+		return repackRegulationSmall(ud11, regBlob, bnd4Data, iv, dcxFormat)
+	}
+	return result, err
 }
 
 // repackRegulation puts a modified BND4 archive back into a copy of UserData11.
@@ -618,7 +631,11 @@ func repackRegulation(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string, firs
 	// PC saves carry a 16-byte MD5 prefix covering the entire regulation blob; we
 	// recalculate the MD5 below, so any valid recompression is accepted on PC.
 	if dcxFormat == dcxFormatZSTD && regStart == ud11UnkSize {
-		newRegBlob, err = patchZSTDStreamRawBlock(regBlob, bnd4Data, firstBND4, lastBND4)
+		if !hasGameZSTDFrame(regBlob) {
+			newRegBlob, err = rebuildGameZSTDFrame(regBlob, bnd4Data)
+		} else {
+			newRegBlob, err = patchZSTDStreamRawBlock(regBlob, bnd4Data, firstBND4, lastBND4)
+		}
 		if err != nil {
 			return nil, rawBlockPatchError(err)
 		}
@@ -635,7 +652,8 @@ func repackRegulation(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string, firs
 // repackRegulationSmall is repackRegulation for settings spread over several
 // places of a PS4 save: each changed 64 KB cell is stored compressed, which
 // costs a few KB instead of about 60 KB. bnd4Data is the complete modified
-// archive; what changed is found by comparing it with regBlob.
+// archive; what changed is found by comparing it with regBlob. When the change
+// does not fit, the raw blocks of earlier changes are compressed to make room.
 func repackRegulationSmall(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string) ([]byte, error) {
 	if dcxFormat != dcxFormatZSTD || ud11RegulationOffset(ud11) != ud11UnkSize {
 		return nil, fmt.Errorf("small blocks are supported on PS4 / PS5 saves with a ZSTD regulation only")
@@ -648,13 +666,35 @@ func repackRegulationSmall(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string)
 		return nil, fmt.Errorf("the size of the regulation data changed, nothing was changed")
 	}
 
+	var newRegBlob []byte
+	if !hasGameZSTDFrame(regBlob) && !bytes.Equal(current, bnd4Data) {
+		newRegBlob, err = rebuildGameZSTDFrame(regBlob, bnd4Data)
+	} else {
+		newRegBlob, err = patchZSTDStreamCells(regBlob, current, bnd4Data)
+		if errors.Is(err, errRegulationNoRoom) {
+			newRegBlob, err = patchZSTDStreamCells(shrinkRawZSTDCells(regBlob, current), current, bnd4Data)
+		}
+		if err != nil && hasLinkedZSTDBlocks(regBlob, dcxFormat) {
+			newRegBlob, err = rebuildGameZSTDFrame(regBlob, bnd4Data)
+		}
+	}
+	if err != nil {
+		return nil, rawBlockPatchError(err)
+	}
+	return sealRegulation(ud11, newRegBlob, bnd4Data, iv, dcxFormat)
+}
+
+// patchZSTDStreamCells replaces every 64 KB cell in which bnd4 differs from
+// current, the data regBlob decodes to. The result has no spare room behind the
+// frame.
+func patchZSTDStreamCells(regBlob, current, bnd4 []byte) ([]byte, error) {
 	blob := regBlob
-	for start := 0; start < len(bnd4Data); start += zstdDecompBlockSize {
+	for start := 0; start < len(bnd4); start += zstdDecompBlockSize {
 		// Adjacent changed cells are replaced together.
 		end := start
-		for end < len(bnd4Data) {
-			next := min(end+zstdDecompBlockSize, len(bnd4Data))
-			if bytes.Equal(current[end:next], bnd4Data[end:next]) {
+		for end < len(bnd4) {
+			next := min(end+zstdDecompBlockSize, len(bnd4))
+			if bytes.Equal(current[end:next], bnd4[end:next]) {
 				break
 			}
 			end = next
@@ -663,20 +703,96 @@ func repackRegulationSmall(ud11, regBlob, bnd4Data, iv []byte, dcxFormat string)
 			continue
 		}
 
-		newDCX, decoded, ok := patchZSTDStreamSmallBlocks(blob, current, bnd4Data, start, end)
+		newDCX, decoded, ok := patchZSTDStreamSmallBlocks(blob, current, bnd4, start, end)
 		if !ok {
 			decoded = slices.Clone(current)
-			copy(decoded[start:end], bnd4Data[start:end])
+			copy(decoded[start:end], bnd4[start:end])
+			var err error
 			if newDCX, err = patchZSTDStreamRawBlock(blob, decoded, start, end-1); err != nil {
-				return nil, rawBlockPatchError(err)
+				return nil, err
 			}
 		}
-		// The length of the blob is the room the next range may fill.
-		blob, current = append(newDCX, make([]byte, len(regBlob)-len(newDCX))...), decoded
+		blob, current = padDCX(newDCX, len(regBlob)), decoded
+	}
+	return blob[:76+int(binary.BigEndian.Uint32(blob[32:36]))], nil
+}
+
+// shrinkRawZSTDCells returns regBlob with its raw 64 KB cells compressed where
+// that saves space. data is what regBlob decodes to, and stays the same.
+func shrinkRawZSTDCells(regBlob, data []byte) []byte {
+	stream := regBlob[76 : 76+int(binary.BigEndian.Uint32(regBlob[32:36]))]
+	blocks, err := walkZSTDBlocks(stream, math.MaxInt)
+	if err != nil {
+		return regBlob
+	}
+	blob := regBlob
+	for _, b := range blocks {
+		if b.btype != 0 || b.outEnd-b.outStart != zstdDecompBlockSize || b.outStart%zstdDecompBlockSize != 0 {
+			continue
+		}
+		smaller, _, ok := patchZSTDStreamSmallBlocks(blob, data, data, b.outStart, b.outEnd)
+		if ok && binary.BigEndian.Uint32(smaller[32:36]) < binary.BigEndian.Uint32(blob[32:36]) {
+			blob = padDCX(smaller, len(regBlob))
+		}
+	}
+	return blob
+}
+
+// gameZSTDWindow is the window size the game's own frame declares.
+const gameZSTDWindow = 64 << 20
+
+// hasGameZSTDFrame tells whether the frame header of regBlob is the one the game
+// writes: no content size and no checksum. A change to a PC save recompresses the
+// regulation with compressDCX, whose header and 128 KB blocks differ. Such a save
+// keeps them when it is converted to PS4.
+func hasGameZSTDFrame(regBlob []byte) bool {
+	return len(regBlob) > 80 && regBlob[80] == 0
+}
+
+// hasLinkedZSTDBlocks tells whether blocks of regBlob reuse the symbol tables of
+// earlier ones. The game never writes such blocks, rebuildGameZSTDFrame does. They
+// come in long runs, and replacing one block means replacing the rest of its run.
+func hasLinkedZSTDBlocks(regBlob []byte, dcxFormat string) bool {
+	if dcxFormat != dcxFormatZSTD {
+		return false
+	}
+	blocks, err := walkZSTDBlocks(regBlob[76:], math.MaxInt)
+	return err == nil && slices.ContainsFunc(blocks, func(b zstdBlock) bool { return b.repeatsTables })
+}
+
+// rebuildGameZSTDFrame compresses bnd4 the way the game lays it out: the same
+// frame header, and one block for every 64 KB. Blocks of another layout cannot be
+// replaced one by one.
+func rebuildGameZSTDFrame(regBlob, bnd4 []byte) ([]byte, error) {
+	var stream bytes.Buffer
+	encoder, err := zstd.NewWriter(&stream, zstd.WithEncoderLevel(zstd.SpeedBestCompression),
+		zstd.WithEncoderCRC(false), zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(gameZSTDWindow))
+	if err != nil {
+		return nil, fmt.Errorf("zstd encoder: %w", err)
+	}
+	for cell := range slices.Chunk(bnd4, zstdDecompBlockSize) {
+		_, writeErr := encoder.Write(cell)
+		if err := errors.Join(writeErr, encoder.Flush()); err != nil {
+			_ = encoder.Close()
+			return nil, fmt.Errorf("zstd compress: %w", err)
+		}
+	}
+	if err := encoder.Close(); err != nil {
+		return nil, fmt.Errorf("zstd compress: %w", err)
 	}
 
-	newRegBlob := blob[:76+int(binary.BigEndian.Uint32(blob[32:36]))]
-	return sealRegulation(ud11, newRegBlob, bnd4Data, iv, dcxFormat)
+	dcx := append(slices.Clone(regBlob[:76]), stream.Bytes()...)
+	if len(dcx) > len(regBlob) {
+		return nil, errRegulationNoRoom
+	}
+	binary.BigEndian.PutUint32(dcx[32:36], uint32(stream.Len()))
+	return dcx, nil
+}
+
+// padDCX extends a DCX blob to size. The length of a blob is the room the next
+// change may fill.
+func padDCX(dcx []byte, size int) []byte {
+	return append(dcx, make([]byte, size-len(dcx))...)
 }
 
 func rawBlockPatchError(err error) error {

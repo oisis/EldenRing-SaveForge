@@ -145,7 +145,7 @@ func PatchPlayerColour(ud11 []byte, role, id string) ([]byte, error) {
 	}
 	copy(reg.bnd4[colourOff:], rgb[:])
 
-	return repackRegulation(ud11, reg.blob, reg.bnd4, reg.iv, reg.dcxFormat,
+	return repackRegulationToFit(ud11, reg.blob, reg.bnd4, reg.iv, reg.dcxFormat,
 		colourOff, colourOff+summonColourSize-1)
 }
 

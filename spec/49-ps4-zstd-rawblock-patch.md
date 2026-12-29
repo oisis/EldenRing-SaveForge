@@ -117,8 +117,9 @@ Returns the 3-byte ZSTD block header: `Block_Size << 3 | Last_Block_Bit`.
 A Raw block costs about 60 KB of the free space. The [online world
 settings](59-online-world.md) and the [own character
 colour](57-summon-colour.md#own-character-colour) are stored as compressed blocks
-instead. The network presets, player colours and quality of life settings still use
-Raw blocks.
+instead. The network presets, player colours and quality of life settings use Raw
+blocks first, because consoles are known to load them. `repackRegulationToFit` stores
+such a change as compressed blocks when the Raw ones do not fit.
 
 `repackRegulationSmall` compares the new data with the current one and rewrites
 every changed 64 KB cell as a whole. Adjacent changed cells are replaced together.
@@ -140,10 +141,33 @@ the offsets the next block expects.
 
 The result is decoded and compared with the intended data before it is used. If no
 layout matches and fits, with up to four more cells added to the range, that range
-is written as Raw blocks. If those do not fit either, the change is refused and the
-save stays as it was.
+is written as Raw blocks. If those do not fit either, `shrinkRawZSTDCells` compresses
+the Raw blocks of earlier changes and the change is tried once more. After that it is
+refused and the save stays as it was.
 
 It is not verified that a console loads these blocks.
+
+---
+
+## Frames compressed by Save Forge
+
+A change to a PC save compresses the whole regulation again. The frame then has a
+content size, a checksum and 128 KB blocks, and it keeps them when the save is
+converted to PS4. Its blocks cannot be replaced one by one.
+
+`hasGameZSTDFrame` recognises such a frame by its header. The first change on PS4 runs
+`rebuildGameZSTDFrame`, which compresses all the data into a frame with the game's
+header and one block for every 64 KB. In the save used for the check, 344 KB stayed
+free.
+
+Unlike the game, the encoder lets blocks reuse the symbol tables of earlier ones, in
+runs of up to 41 blocks. Replacing one of them can mean replacing the rest of its run.
+When a later change fails and `hasLinkedZSTDBlocks` finds such blocks, the frame is
+built again. None of the three game saves checked contains them, so this does not
+affect frames written by the game.
+
+The rebuilt frame decodes correctly with zstd. It is not verified that a console loads
+it.
 
 ---
 
@@ -175,9 +199,10 @@ PC saves use `compressDCX` + MD5 recalculation. The MD5 covers `ud11[0x10:]` and
 
 ## Sources
 
-- `backend/core/regulation.go` — `PatchNetworkParams`, `patchZSTDStreamRawBlock`, `repackRegulationSmall`, `patchZSTDStreamSmallBlocks`, `makeRawBlockHeader`
+- `backend/core/regulation.go` — `PatchNetworkParams`, `patchZSTDStreamRawBlock`, `repackRegulationToFit`, `repackRegulationSmall`, `patchZSTDStreamSmallBlocks`, `shrinkRawZSTDCells`, `rebuildGameZSTDFrame`, `makeRawBlockHeader`
 - `backend/core/zstd_blocks.go` — `walkZSTDBlocks`, `compressZSTDCells`, `restoreZSTDHuffmanTree`
 - `backend/core/regulation_small_test.go` — tests of the small blocks
+- `backend/core/regulation_full_save_test.go` — tests of full and converted saves
 - `tests/regulation_test.go` — `TestPatchNetworkParams_PC_RoundTrip`, `TestPatchNetworkParams_PS4_RoundTrip`
 - `tmp/scripts/gen_rawblock_ps4.go` — reference script used to generate and verify the rawblock approach
 - ZSTD frame format: RFC 8878 / zstd spec §3.1 (Block_Header encoding)

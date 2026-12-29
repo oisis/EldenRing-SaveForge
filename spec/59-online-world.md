@@ -71,7 +71,8 @@ leaves the save as it was.
 The changes in a PS4 save are stored as [small compressed
 blocks](49-ps4-zstd-rawblock-patch.md#small-compressed-blocks). On a PS4 1.16.1 save
 the four switches cost about 5 KB, and 6.4 KB together with the own colour. Older
-settings still use raw blocks, about 60 KB each.
+settings use raw blocks, about 60 KB each, until [the save is nearly
+full](58-quality-of-life.md#space-in-the-save).
 
 Setting a switch back to default restores the game values, but not the space.
 

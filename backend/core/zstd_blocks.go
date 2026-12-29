@@ -24,6 +24,7 @@ type zstdBlock struct {
 	last                   bool
 	outStart, outEnd       int       // range of the decompressed data
 	history                [3]uint32 // repeat offsets after this block
+	repeatsTables          bool      // decodes with the symbol tables of an earlier block
 }
 
 type fseEntry struct {
@@ -214,7 +215,7 @@ func walkZSTDBlocks(stream []byte, maxBlocks int) ([]zstdBlock, error) {
 		produced := size
 		if b.btype == 2 {
 			var err error
-			if produced, err = state.readBlock(stream[pos+3 : b.streamEnd]); err != nil {
+			if produced, b.repeatsTables, err = state.readBlock(stream[pos+3 : b.streamEnd]); err != nil {
 				return nil, fmt.Errorf("ZSTD block %d: %w", len(blocks), err)
 			}
 		}
@@ -229,33 +230,33 @@ func walkZSTDBlocks(stream []byte, maxBlocks int) ([]zstdBlock, error) {
 	return blocks, nil
 }
 
-// readBlock advances the state over one compressed block and returns the number
-// of bytes the block produces.
-func (st *zstdState) readBlock(data []byte) (int, error) {
+// readBlock advances the state over one compressed block. It returns the number of
+// bytes the block produces and whether it reuses symbol tables of an earlier one.
+func (st *zstdState) readBlock(data []byte) (int, bool, error) {
 	errCorrupt := fmt.Errorf("corrupt compressed block")
 	if len(data) < 2 {
-		return 0, errCorrupt
+		return 0, false, errCorrupt
 	}
 	literals := readZSTDLiterals(data)
 	skip := literals.headerSize + literals.compressedSize
 	if skip >= len(data) {
-		return 0, errCorrupt
+		return 0, false, errCorrupt
 	}
 	data = data[skip:]
 
 	sequences, used := int(data[0]), 1
 	if sequences == 0 {
-		return literals.size, nil
+		return literals.size, false, nil
 	}
 	if len(data) < 4 {
-		return 0, errCorrupt
+		return 0, false, errCorrupt
 	}
 	if sequences == 255 {
 		sequences, used = int(binary.LittleEndian.Uint16(data[1:]))+0x7F00, 3
 	} else if sequences > 127 {
 		sequences, used = (sequences-128)<<8+int(data[1]), 2
 	}
-	modes := data[used]
+	modes, repeatsTables := data[used], false
 	data = data[used+1:]
 	for _, t := range []struct {
 		table              **fseTable
@@ -272,25 +273,26 @@ func (st *zstdState) readBlock(data []byte) (int, error) {
 			*t.table = t.defaults
 		case 1:
 			if len(data) == 0 || int(data[0]) >= t.maxSymbols {
-				return 0, errCorrupt
+				return 0, false, errCorrupt
 			}
 			*t.table = &fseTable{0, []fseEntry{{symbol: data[0]}}}
 			data = data[1:]
 		case 2:
 			table, n, err := readFSETable(data, t.maxLog, t.maxSymbols)
 			if err != nil {
-				return 0, err
+				return 0, false, err
 			}
 			*t.table, data = table, data[n:]
 		default:
 			if *t.table == nil {
-				return 0, errCorrupt
+				return 0, false, errCorrupt
 			}
+			repeatsTables = true
 		}
 	}
 
 	if len(data) == 0 || data[len(data)-1] == 0 {
-		return 0, errCorrupt
+		return 0, false, errCorrupt
 	}
 	r := reverseBits{data, (len(data)-1)*8 + bits.Len8(data[len(data)-1]) - 1}
 	ll, of, ml := r.read(uint8(st.ll.log)), r.read(uint8(st.of.log)), r.read(uint8(st.ml.log))
@@ -308,9 +310,9 @@ func (st *zstdState) readBlock(data []byte) (int, error) {
 		}
 	}
 	if r.pos != 0 {
-		return 0, errCorrupt
+		return 0, false, errCorrupt
 	}
-	return produced, nil
+	return produced, repeatsTables, nil
 }
 
 // Literals_Block_Type values (RFC 8878 3.1.1.3.1.1).
