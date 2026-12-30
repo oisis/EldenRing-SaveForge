@@ -67,8 +67,8 @@ Templates v2 **must not** alter any of the above for templates that declare `ver
 
 ### 4.1. Non-goals for the first Templates v2 iteration
 
-- Importing or exporting **raw event flag IDs** of any kind.
-- Editing **progression / unlocks** (graces, bell bearings, cookbooks, bosses, NG+) via raw flag manipulation. Such effects, where allowed at all, must remain mediated by existing named modules (e.g. `app_pvp.go:ApplyPvPPreparation`) and by the implicit POST-FLAGS hooks of `AddItemsToCharacter` documented in [50-item-companion-flags](50-item-companion-flags.md) (companion-flag SET at `app.go:569-578`, pickup-flag SET at `app.go:743+`).
+- Importing or exporting **raw event flag IDs** of any kind. `sections.world` carries IDs of entries on the World tab; it cannot write any other flag (see "World section").
+- Editing **progression / unlocks** (graces, bell bearings, cookbooks, bosses, NG+) via raw flag manipulation. `sections.world` uses the World tab's own writers instead. Such effects, where allowed at all, must remain mediated by existing named modules (e.g. `app_pvp.go:ApplyPvPPreparation`) and by the implicit POST-FLAGS hooks of `AddItemsToCharacter` documented in [50-item-companion-flags](50-item-companion-flags.md) (companion-flag SET at `app.go:569-578`, pickup-flag SET at `app.go:743+`).
 - Exporting or importing **raw FaceData blobs** (`backend/core` FaceData section). Appearance is allowed only by stable preset name from `data.Presets`, and only in a later phase.
 - Replacing the implemented v1 subsystem. Templates v2 is purely additive.
 - Auto-migrating existing on-disk v1 library entries to v2.
@@ -85,7 +85,7 @@ The portable-payload rule of v1 ([55 §7](55-build-template.md)) is retained and
 - Absolute `AcquisitionIndex` values.
 - `NextAcquisitionSortId`, `NextEquipIndex`.
 - `GaMap` entries.
-- Raw event flag IDs.
+- Raw event flag IDs, except the catalog IDs in `sections.world`.
 - Binary offsets within slot data.
 - Encryption IV, MD5 / hash bytes, AES key material.
 - `SessionID`, `BaseRevision` (SHA256 prefix), `BaselineEditableHandles`.
@@ -1903,8 +1903,34 @@ What a template can carry:
   and `disabled`, of full item IDs (see spec/08 §4). It is applied after the
   items, only to items the character holds or already has a switch for. The rest
   is reported once with `chest_sync_skipped`.
-- Equipment, items, layouts, spells, quick slots and chest sync can share one
-  template.
+- `sections.world` holds the World tab (see "World section" below).
+- All of these sections can share one template.
+
+World section:
+
+- `selection.world` takes one field per section of the tab: `map`, `graces`,
+  `colosseums`, `summoningPools`, `invasionRegions`, `bosses`, `quests`,
+  `gestures`, `cookbooks`, `bellBearings`, `whetblades`, `steedAttires`. `true`
+  selects all of them.
+- Each list holds `id` and an informational `name`. The IDs are entries of the
+  lists SaveForge shows. The apply goes through its own lists and the writers of
+  the World tab, so an ID it does not know is skipped and never written.
+- Apply only adds. An entry the template leaves out keeps its state on the
+  target. An empty list therefore does nothing.
+- `mapRevealed` marks a character whose whole map is uncovered. The apply then
+  does what Reveal All does. The fog of a partly explored map is not copied.
+- `quests` lists completed steps by NPC, with the step number and description. A
+  description that no longer matches skips the step. A step that only clears
+  flags is not exported, because it also matches a character who never met the
+  NPC.
+- A quest step can clear flags. An NPC is skipped when one of its steps would
+  undo a completed step missing from the template, or a boss kill.
+- Gestures with a ban risk are left out. A pre-order copy of The Ring travels as
+  the ordinary one.
+- `steedAttireActive` changes Torrent's look only when the source wears an attire.
+- A section that cannot be written, for example with a full inventory, is undone
+  on its own. The rest of the template still applies. Every skip is reported with
+  `world_skipped`.
 
 What a direct apply does:
 

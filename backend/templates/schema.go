@@ -132,6 +132,7 @@ type TemplateSections struct {
 	StorageLayout      *StorageLayoutSection      `json:"storageLayout,omitempty" yaml:"storageLayout,omitempty"`
 	QuickSlots         *QuickSlotsSection         `json:"quickSlots,omitempty" yaml:"quickSlots,omitempty"`
 	ChestSync          *ChestSyncSection          `json:"chestSync,omitempty" yaml:"chestSync,omitempty"`
+	World              *WorldSection              `json:"world,omitempty" yaml:"world,omitempty"`
 }
 
 // InventoryWorkspaceSection is the v1 payload — items from the
@@ -299,6 +300,7 @@ type TemplateSelection struct {
 	StorageLayout      *SectionSelection `json:"storageLayout,omitempty" yaml:"storageLayout,omitempty"`
 	QuickSlots         *SectionSelection `json:"quickSlots,omitempty" yaml:"quickSlots,omitempty"`
 	ChestSync          *SectionSelection `json:"chestSync,omitempty" yaml:"chestSync,omitempty"`
+	World              *SectionSelection `json:"world,omitempty" yaml:"world,omitempty"`
 }
 
 // SectionSelection is a per-section toggle that accepts either a
@@ -359,7 +361,8 @@ func (t *TemplateSelection) HasAnySelected() bool {
 		t.InventoryLayout.HasAny() ||
 		t.StorageLayout.HasAny() ||
 		t.QuickSlots.HasAny() ||
-		t.ChestSync.HasAny()
+		t.ChestSync.HasAny() ||
+		t.World.HasAny()
 }
 
 // UnmarshalJSON accepts either a JSON boolean (shortcut) or a JSON
@@ -574,6 +577,9 @@ func validateBuildTemplateV2(tpl *BuildTemplate) error {
 	if err := validateBooleanOnlySelection("selection.chestSync", tpl.Selection.ChestSync); err != nil {
 		return err
 	}
+	if err := validateWorldSelection(tpl.Selection.World); err != nil {
+		return err
+	}
 
 	if tpl.Selection.Profile.HasAny() && tpl.Sections.Profile == nil {
 		return fmt.Errorf("ValidateBuildTemplate: selection.profile is selected but sections.profile is missing")
@@ -604,6 +610,9 @@ func validateBuildTemplateV2(tpl *BuildTemplate) error {
 	}
 	if tpl.Selection.ChestSync.HasAny() && tpl.Sections.ChestSync == nil {
 		return fmt.Errorf("ValidateBuildTemplate: selection.chestSync is selected but sections.chestSync is missing")
+	}
+	if tpl.Selection.World.HasAny() && tpl.Sections.World == nil {
+		return fmt.Errorf("ValidateBuildTemplate: selection.world is selected but sections.world is missing")
 	}
 
 	if tpl.Sections.Profile != nil {
@@ -656,6 +665,11 @@ func validateBuildTemplateV2(tpl *BuildTemplate) error {
 	}
 	if tpl.Sections.ChestSync != nil {
 		if err := validateChestSyncSection(tpl.Sections.ChestSync); err != nil {
+			return err
+		}
+	}
+	if tpl.Sections.World != nil {
+		if err := validateWorldSection(tpl.Sections.World); err != nil {
 			return err
 		}
 	}

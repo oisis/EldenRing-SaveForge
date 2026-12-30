@@ -168,6 +168,12 @@ func (a *App) buildAndValidateTemplateV2FromCharacter(charIndex int, selectionJS
 			return nil, "", nil, err
 		}
 	}
+	var world *templates.WorldSection
+	if selection.World.HasAny() {
+		if world, err = buildWorldFromSlot(slot, selection.World); err != nil {
+			return nil, "", nil, err
+		}
+	}
 	tags := opts.Tags
 	if tags == nil {
 		tags = []string{}
@@ -190,6 +196,7 @@ func (a *App) buildAndValidateTemplateV2FromCharacter(charIndex int, selectionJS
 		EquippedSpellsLimit: equippedSpellsLimit,
 		QuickSlots:          quickSlots,
 		ChestSync:           chestSync,
+		World:               world,
 		Selection:           selection,
 	})
 	if err != nil {

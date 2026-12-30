@@ -105,6 +105,10 @@ type ExportV2Options struct {
 	// ChestSync is the source for sections.chestSync, already in schema shape.
 	ChestSync *ChestSyncSection
 
+	// World is the source for sections.world, already in schema shape and holding
+	// only the selected fields.
+	World *WorldSection
+
 	Selection *TemplateSelection
 }
 
@@ -157,6 +161,9 @@ func BuildV2TemplateWithReport(opts ExportV2Options) (*BuildTemplate, *ItemsExpo
 	}
 	if opts.Selection.ChestSync.HasAny() && opts.ChestSync == nil {
 		return nil, nil, fmt.Errorf("BuildV2Template: selection.chestSync is selected but no ChestSync source was provided")
+	}
+	if opts.Selection.World.HasAny() && opts.World == nil {
+		return nil, nil, fmt.Errorf("BuildV2Template: selection.world is selected but no World source was provided")
 	}
 	if opts.Selection.Items.HasAny() && opts.ItemsSource == nil {
 		return nil, nil, fmt.Errorf("BuildV2Template: selection.items is selected but no ItemsSource was provided")
@@ -243,6 +250,11 @@ func BuildV2TemplateWithReport(opts ExportV2Options) (*BuildTemplate, *ItemsExpo
 	if opts.Selection.ChestSync.HasAny() {
 		outSections.ChestSync = opts.ChestSync
 		outSelection.ChestSync = &SectionSelection{All: true}
+	}
+
+	if opts.Selection.World.HasAny() {
+		outSections.World = opts.World
+		outSelection.World = opts.Selection.World
 	}
 
 	var itemsReport *ItemsExportReport
