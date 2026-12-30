@@ -381,6 +381,7 @@ War-Dead Catacombs (requires Radahn defeat), 3 DLC catacombs (m61 tiles, `20{col
 | Template mounted an inventory Ash of War, so the game could take it off the weapon | ✅ fixed, older saves repairable | [spec/54](spec/54-ash-of-war.md) |
 | Unlock All added a second copy of The Ring gesture | ✅ fixed, older saves repairable | [spec/08](spec/08-spells-gestures.md) |
 | Chest sync (auto-replenish) switches in Game Items and templates | ✅ added, checked in game on PC | [spec/08](spec/08-spells-gestures.md) |
+| World tab in build templates, one checkbox per section, add-only | ✅ added, checked on PC and PS4 save copies, not in game | [spec/56](spec/56-templates-v2.md) |
 | Add Settings showed levels from another save | ✅ fixed, Save button per character | — |
 | Unlock All skipped three ordinary graces marked as boss arenas | ✅ fixed | [spec/47](spec/47-site-of-grace-activation.md) |
 | Set all weapons levels skipped the chest and failed after switching characters | ✅ fixed | — |

@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### feat(templates): save the World tab in build templates
+
+A build template can now carry the World tab. Create Build Template has a checkbox for
+each section: Map, Sites of Grace, Colosseums, Summoning Pools, Invasion Regions, Bosses,
+NPC Quests, Gestures, Cookbooks, Bell Bearings, Whetblades and Spectral Steed Attire.
+
+Applying a template only adds what the character is missing. It never locks a Site of
+Grace, revives a boss or takes back a quest step. If the character is at a different point
+of an NPC's quest, that NPC is skipped and named in the warnings. Gestures that carry a ban
+risk are left out.
+
+The Whole character preset ticks every World section except Bosses and NPC Quests, because
+those two move the story forward. SaveForge knows only the quest steps shown on the World
+tab, so a copied quest may need a check in the game.
+
 ### fix(world): Unlock All includes three more Sites of Grace
 
 Ancestral Woods, Ruin-Strewn Precipice Overlook and Slumbering Wolf's Shack were marked

@@ -6,6 +6,7 @@ import {
 import { application as main, templates } from '../../../wailsjs/go/models';
 import { ImportTemplatePreviewModal } from './ImportTemplatePreviewModal';
 import { useModalEscape } from './useModalEscape';
+import { WORLD_TEMPLATE_FIELDS, WORLD_TEMPLATE_GROUPS, type WorldFieldKey } from './worldFields';
 
 // CreateTemplateV2Modal collects metadata + per-field profile/stats
 // selection for a schema v2 build template, calls the preview backend
@@ -102,7 +103,7 @@ const PRESETS = [
     {
         key: 'character',
         label: 'Whole character',
-        hint: 'Profile, stats, every item with its order, equipment, spells, quick slots and chest sync',
+        hint: 'Profile, stats, every item with its order, equipment, spells, quick slots, chest sync and World unlocks',
         character: true,
         scope: 'all',
         loadout: true,
@@ -145,6 +146,7 @@ export function buildSelectionJSON(
     stats: SelectionMap<StatsFieldKey>,
     containers: ContainerSelection = {},
     loadout: LoadoutSelection = {},
+    world: SelectionMap<WorldFieldKey> = {},
 ): string {
     const out: Record<string, unknown> = {};
     const profilePairs: [string, boolean][] = [];
@@ -170,8 +172,18 @@ export function buildSelectionJSON(
     if (loadout.spells === true) out.spells = true;
     if (loadout.quickSlots === true) out.quickSlots = true;
     if (loadout.chestSync === true) out.chestSync = true;
+    const worldKeys = WORLD_TEMPLATE_FIELDS.filter(f => world[f.key] === true).map(f => f.key);
+    if (worldKeys.length > 0) out.world = Object.fromEntries(worldKeys.map(key => [key, true]));
     return JSON.stringify(out);
 }
+
+// Progress moves the story forward, so the Whole character preset leaves it to
+// the user.
+const WORLD_PRESET: SelectionMap<WorldFieldKey> = Object.fromEntries(
+    WORLD_TEMPLATE_GROUPS.filter(group => group.key !== 'progress').flatMap(group =>
+        group.fields.map(f => [f.key, true]),
+    ),
+);
 
 export function parseTags(tagsText: string): string[] {
     return tagsText
@@ -194,6 +206,7 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
     const [includeSpells, setIncludeSpells] = useState(false);
     const [includeQuickSlots, setIncludeQuickSlots] = useState(false);
     const [includeChestSync, setIncludeChestSync] = useState(false);
+    const [worldSelection, setWorldSelection] = useState<SelectionMap<WorldFieldKey>>({});
     const [itemScope, setItemScope] = useState<ItemScope>('all');
     const [skipKeyItems, setSkipKeyItems] = useState(false);
     const [previewing, setPreviewing] = useState(false);
@@ -219,8 +232,16 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
         () => STATS_TEMPLATE_FIELDS.some(f => statsSelection[f.key] === true),
         [statsSelection],
     );
+    const hasAnyWorld = WORLD_TEMPLATE_FIELDS.some(f => worldSelection[f.key] === true);
     const canPreview =
-        (hasAnyProfile || hasAnyStats || includeItems || includeEquipment || includeSpells || includeQuickSlots || includeChestSync) &&
+        (hasAnyProfile ||
+            hasAnyStats ||
+            includeItems ||
+            includeEquipment ||
+            includeSpells ||
+            includeQuickSlots ||
+            includeChestSync ||
+            hasAnyWorld) &&
         !previewing;
     const inventoryOrderAvailable = includeItems && scopeHasInventoryOrder(itemScope);
     const storageOrderAvailable = includeItems && scopeHasStorageOrder(itemScope);
@@ -255,6 +276,7 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
         setIncludeSpells(preset.loadout);
         setIncludeQuickSlots(preset.loadout);
         setIncludeChestSync(preset.character);
+        setWorldSelection(preset.character ? WORLD_PRESET : {});
     };
 
     const onPreview = useCallback(async () => {
@@ -273,6 +295,7 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
                 quickSlots: includeQuickSlots,
                 chestSync: includeChestSync,
             },
+            worldSelection,
         );
         const opts = main.BuildTemplateV2ExportOptions.createFrom({
             name,
@@ -303,6 +326,7 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
         includeSpells,
         includeQuickSlots,
         includeChestSync,
+        worldSelection,
         itemScope,
         skipKeyItems,
         profileSelection,
@@ -553,6 +577,39 @@ export function CreateTemplateV2Modal({ charIndex, onClose, onSaved, onError }: 
                             onChange={setIncludeChestSync}
                         />
                     </section>
+
+                    <p className="text-[10px] text-muted-foreground">
+                        World parts only add what the target character is missing. Nothing it already has gets
+                        locked, revived or undone.
+                    </p>
+                    {WORLD_TEMPLATE_GROUPS.map(group => (
+                        <FieldSection
+                            key={group.key}
+                            heading={group.heading}
+                            testidPrefix={`create-template-v2-world-${group.key}`}
+                            fields={group.fields}
+                            selection={worldSelection}
+                            onToggle={(key, checked) => setWorldSelection(prev => ({ ...prev, [key]: checked }))}
+                            onSelectAll={() =>
+                                setWorldSelection(prev => ({
+                                    ...prev,
+                                    ...Object.fromEntries(group.fields.map(f => [f.key, true])),
+                                }))
+                            }
+                            onClear={() =>
+                                setWorldSelection(prev => ({
+                                    ...prev,
+                                    ...Object.fromEntries(group.fields.map(f => [f.key, false])),
+                                }))
+                            }
+                        />
+                    ))}
+                    {(worldSelection.bosses || worldSelection.quests) && (
+                        <p data-testid="create-template-v2-world-progress-note" className="text-[10px] text-warning-foreground">
+                            Bosses and NPC Quests move the story of the target character forward. SaveForge knows
+                            only the quest steps shown on the World tab.
+                        </p>
+                    )}
                 </div>
 
                 <div className="px-4 py-3 border-t border-border/60 flex items-center justify-end gap-2">

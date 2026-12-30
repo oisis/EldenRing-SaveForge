@@ -175,7 +175,7 @@ Playing online with an edited save can get your account banned. SaveForge starts
 **Templates**
 - Global Templates library for reusable build templates
 - Create templates from the loaded character: the whole character, only the inventory, only the storage, or the equipped build
-- Templates keep item order, upgrades, affinities, Ashes of War, equipment, spells, quick slots and chest sync
+- Templates keep item order, upgrades, affinities, Ashes of War, equipment, spells, quick slots, chest sync and any section of the World tab
 - Preview, apply, rename, delete, rebuild library index, and export templates
 - Public YAML import from file or HTTPS URL with preview before saving or applying
 - Apply to any character in one undoable step, either adding missing items or replacing the inventory and storage, with warnings for skipped entries

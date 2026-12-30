@@ -3106,6 +3106,7 @@ export namespace templates {
 	    quickSlotsCount?: number;
 	    chestSyncEnabled?: number;
 	    chestSyncDisabled?: number;
+	    worldFieldValues?: FieldValue[];
 
 	    static createFrom(source: any = {}) {
 	        return new ImportPreviewSummary(source);
@@ -3134,6 +3135,7 @@ export namespace templates {
 	        this.quickSlotsCount = source["quickSlotsCount"];
 	        this.chestSyncEnabled = source["chestSyncEnabled"];
 	        this.chestSyncDisabled = source["chestSyncDisabled"];
+	        this.worldFieldValues = this.convertValues(source["worldFieldValues"], FieldValue);
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

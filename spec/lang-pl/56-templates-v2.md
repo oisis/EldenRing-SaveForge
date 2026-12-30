@@ -67,8 +67,8 @@ Templates v2 **nie wolno** zmieniać żadnego z powyższych dla dokumentów dekl
 
 ### 4.1. Non-goals dla pierwszej iteracji Templates v2
 
-- Import ani eksport **raw event flag IDs** jakiegokolwiek rodzaju.
-- Edycja **progression / unlocks** (graces, bell bearings, cookbooks, bosses, NG+) przez raw flag manipulation. Takie efekty, jeśli w ogóle, pozostają mediowane przez istniejące nazwane moduły (np. `app_pvp.go:ApplyPvPPreparation`) oraz przez niejawne POST-FLAGS hooks `AddItemsToCharacter` udokumentowane w [50-item-companion-flags](50-item-companion-flags.md) (companion-flag SET w `app.go:569-578`, pickup-flag SET w `app.go:743+`).
+- Import ani eksport **raw event flag IDs** jakiegokolwiek rodzaju. `sections.world` niesie ID wpisów zakładki World i nie może zapisać żadnej innej flagi (patrz „Sekcja World”).
+- Edycja **progression / unlocks** (graces, bell bearings, cookbooks, bosses, NG+) przez raw flag manipulation. `sections.world` używa zamiast tego funkcji zapisu zakładki World. Takie efekty, jeśli w ogóle, pozostają mediowane przez istniejące nazwane moduły (np. `app_pvp.go:ApplyPvPPreparation`) oraz przez niejawne POST-FLAGS hooks `AddItemsToCharacter` udokumentowane w [50-item-companion-flags](50-item-companion-flags.md) (companion-flag SET w `app.go:569-578`, pickup-flag SET w `app.go:743+`).
 - Eksport ani import **raw FaceData blobs** (`backend/core` sekcja FaceData). Appearance dozwolone wyłącznie przez stabilną nazwę preset z `data.Presets`, i wyłącznie w późniejszej fazie.
 - Zastąpienie wdrożonego podsystemu v1. Templates v2 jest wyłącznie addytywne.
 - Auto-migracja istniejących on-disk v1 entries do v2.
@@ -85,7 +85,7 @@ Reguła portable-payload z v1 ([55 §7](55-build-template.md)) jest zachowana i 
 - Absolutne wartości `AcquisitionIndex`.
 - `NextAcquisitionSortId`, `NextEquipIndex`.
 - Wpisy `GaMap`.
-- Raw event flag IDs.
+- Raw event flag IDs, poza ID wpisów w `sections.world`.
 - Binary offsets w slot data.
 - Encryption IV, MD5 / hash bytes, material klucza AES.
 - `SessionID`, `BaseRevision` (SHA256 prefix), `BaselineEditableHandles`.
@@ -1875,8 +1875,34 @@ Co może zawierać szablon:
   przedmiotów, `enabled` i `disabled` (zob. spec/08 §4). Jest stosowana po
   przedmiotach i tylko do tych, które postać ma albo dla których ma już przełącznik.
   Resztę zgłasza jedno ostrzeżenie `chest_sync_skipped`.
-- Ekwipunek, przedmioty, układy, zaklęcia i szybkie miejsca mogą być w jednym
-  szablonie.
+- `sections.world` zawiera zakładkę World (patrz „Sekcja World” niżej).
+- Wszystkie te sekcje mogą być w jednym szablonie.
+
+Sekcja World:
+
+- `selection.world` ma jedno pole na każdą sekcję zakładki: `map`, `graces`,
+  `colosseums`, `summoningPools`, `invasionRegions`, `bosses`, `quests`,
+  `gestures`, `cookbooks`, `bellBearings`, `whetblades`, `steedAttires`. `true`
+  wybiera wszystkie.
+- Każda lista zawiera `id` i pomocniczą nazwę `name`. ID to wpisy z list, które
+  pokazuje SaveForge. Zapis idzie po własnych listach i używa funkcji zakładki
+  World, więc nieznane ID jest pomijane i nigdy nie trafia do zapisu gry.
+- Zapis tylko dodaje. Wpis, którego nie ma w szablonie, zachowuje na postaci swój
+  stan. Pusta lista nic więc nie robi.
+- `mapRevealed` oznacza postać z całą odkrytą mapą. Zapis robi wtedy to samo co
+  Reveal All. Mgła z częściowo odkrytej mapy nie jest kopiowana.
+- `quests` wymienia ukończone kroki według NPC, z numerem i opisem kroku. Krok,
+  którego opis już się nie zgadza, jest pomijany. Krok, który tylko kasuje flagi,
+  nie jest eksportowany, bo pasuje też do postaci, która nie spotkała NPC.
+- Krok questa może kasować flagi. NPC jest pomijany, gdy któryś z jego kroków
+  cofnąłby ukończony krok spoza szablonu albo zabicie bossa.
+- Gesty z ryzykiem bana są pomijane. Kopia The Ring z zamówienia przedpremierowego
+  jest przenoszona jako zwykła.
+- `steedAttireActive` zmienia wygląd Torrenta tylko wtedy, gdy postać źródłowa nosi
+  strój.
+- Sekcja, której nie da się zapisać, np. przy pełnym ekwipunku, jest cofana
+  osobno, a reszta szablonu jest stosowana. Każde pominięcie zgłasza
+  `world_skipped`.
 
 Co robi zapis bezpośredni:
 

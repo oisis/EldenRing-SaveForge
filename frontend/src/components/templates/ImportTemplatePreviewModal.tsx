@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { templates } from '../../../wailsjs/go/models';
 import { ItemsApplyMode } from './ItemsApplyMode';
 import { useModalEscape } from './useModalEscape';
+import { WORLD_TEMPLATE_FIELDS } from './worldFields';
 
 // ImportTemplatePreviewModal renders the dry-run report produced by
 // PreviewBuildTemplateImportFromFile / PreviewBuildTemplateImportJSON.
@@ -68,6 +69,7 @@ const V2_APPLY_SUPPORTED_SECTIONS = [
     'storageLayout',
     'quickSlots',
     'chestSync',
+    'world',
 ];
 const LAYOUT_SECTIONS = ['inventoryLayout', 'storageLayout'];
 
@@ -275,6 +277,16 @@ export function ImportTemplatePreviewModal({
                                     Chest sync:{' '}
                                     <span className="font-bold">
                                         {summary?.chestSyncEnabled ?? 0} on, {summary?.chestSyncDisabled ?? 0} off
+                                    </span>
+                                </div>
+                            )}
+                            {(summary?.worldFieldValues ?? []).length > 0 && (
+                                <div data-testid="import-preview-world">
+                                    World:{' '}
+                                    <span className="font-bold">
+                                        {summary?.worldFieldValues
+                                            ?.map(v => `${WORLD_TEMPLATE_FIELDS.find(f => f.key === v.key)?.label ?? v.key} ${v.value}`)
+                                            .join(', ')}
                                     </span>
                                 </div>
                             )}

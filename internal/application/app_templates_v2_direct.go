@@ -219,6 +219,9 @@ func (d *directTemplateApply) run() (bool, error) {
 	if err := d.applyChestSync(); err != nil {
 		return false, err
 	}
+	if err := d.applyWorld(); err != nil {
+		return false, err
+	}
 	if len(d.applied) == 0 {
 		return false, nil
 	}

@@ -393,6 +393,7 @@ export function TemplateLibraryModal({
                                     selectedSections.includes('spells') ||
                                     selectedSections.includes('quickSlots') ||
                                     selectedSections.includes('chestSync') ||
+                                    selectedSections.includes('world') ||
                                     hasItemsSection ||
                                     hasLayoutSection;
 

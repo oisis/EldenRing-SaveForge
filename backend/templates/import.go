@@ -126,6 +126,10 @@ type ImportPreviewSummary struct {
 	// sections.chestSync.
 	ChestSyncEnabled  int `json:"chestSyncEnabled,omitempty"`
 	ChestSyncDisabled int `json:"chestSyncDisabled,omitempty"`
+
+	// WorldFieldValues holds the number of entries of every selected part of
+	// sections.world, in the order of the World tab.
+	WorldFieldValues []FieldValue `json:"worldFieldValues,omitempty"`
 }
 
 // Issue codes — stable strings. UI surfaces and tests assert on these.
@@ -280,6 +284,9 @@ const (
 	// IssueCodeChestSyncSkipped counts the chest sync entries for items the
 	// character does not have.
 	IssueCodeChestSyncSkipped = "chest_sync_skipped"
+	// IssueCodeWorldSkipped names a part of the World section that was left out,
+	// in whole or in part, and why.
+	IssueCodeWorldSkipped = "world_skipped"
 	// IssueCodeEquippedItemRemoved — a replace removed an equipped item the
 	// template does not list, so its slot is empty.
 	IssueCodeEquippedItemRemoved = "equipped_item_removed"
@@ -425,6 +432,9 @@ func PreviewBuildTemplateImport(tpl *BuildTemplate, opts ImportPreviewOptions) I
 	rep.Summary.QuickSlotsCount = quickSlotsPresent(tpl.Sections.QuickSlots)
 	if sync := tpl.Sections.ChestSync; sync != nil {
 		rep.Summary.ChestSyncEnabled, rep.Summary.ChestSyncDisabled = len(sync.Enabled), len(sync.Disabled)
+	}
+	if tpl.Selection != nil {
+		rep.Summary.WorldFieldValues = worldFieldValues(tpl.Selection.World, tpl.Sections.World)
 	}
 	if tpl.Sections.Items != nil {
 		rep.Summary.ItemsEntries = len(tpl.Sections.Items.Entries)
@@ -774,6 +784,9 @@ func selectedSectionsForTemplate(tpl *BuildTemplate) []string {
 	}
 	if tpl.Selection.ChestSync.HasAny() {
 		out = append(out, "chestSync")
+	}
+	if tpl.Selection.World.HasAny() {
+		out = append(out, "world")
 	}
 	return out
 }
